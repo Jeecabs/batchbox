@@ -3,6 +3,9 @@
     "js": {
       "command": "sh",
       "args": ["${PLUGIN_ROOT}/scripts/codemode-mcp.sh"],
+      "env": {
+        "CODEMODE_DEFAULT_MAX_OUTPUT_TOKENS": "2500"
+      },
       "timeoutSeconds": 600,
       "tools": {
         "codemode": {

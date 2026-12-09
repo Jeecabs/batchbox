@@ -16,6 +16,7 @@ use rmcp::model::{
 use rmcp::service::{NotificationContext, RequestContext};
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::watch;
 
 use sandbox::{Finished, Item, Script, Status};
@@ -37,6 +38,8 @@ struct Server {
     workspace: Mutex<Option<Option<Arc<PathBuf>>>>,
     /// `store()` values: key -> JSON text. Lives as long as the client session's server process.
     store: Mutex<HashMap<String, String>>,
+    /// Default token budget when a script omits `// @options: {"max_output_tokens": ...}`.
+    default_max_output_tokens: usize,
 }
 
 #[derive(Debug)]
@@ -47,8 +50,20 @@ struct Options {
 
 const SUPPORTED: &str = "`max_output_tokens` and `timeout_ms`";
 
+fn parse_default_max_output_tokens(raw: Option<&str>) -> Result<usize, String> {
+    let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(DEFAULT_MAX_OUTPUT_TOKENS);
+    };
+    let n: u64 = raw
+        .parse()
+        .ok()
+        .filter(|n| *n <= (1 << 53))
+        .ok_or_else(|| format!("CODEMODE_DEFAULT_MAX_OUTPUT_TOKENS must be a non-negative safe integer, got {raw:?}"))?;
+    Ok(usize::try_from(n).unwrap_or(usize::MAX))
+}
+
 /// Split an optional first-line `// @options: {...}` from the script.
-fn parse_source(input: &str) -> Result<(&str, Options), String> {
+fn parse_source(input: &str, default_max_output_tokens: usize) -> Result<(&str, Options), String> {
     if input.trim().is_empty() {
         return Err("Expected JavaScript source text (non-empty). Provide JS only, optionally with a first line `// @options: {\"max_output_tokens\": 1000}`.".into());
     }
@@ -56,7 +71,7 @@ fn parse_source(input: &str) -> Result<(&str, Options), String> {
     if input.trim_start().starts_with("```") {
         return Err("Expected raw JavaScript, not a markdown code block. Send the code without ``` fences.".into());
     }
-    let mut options = Options { max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS, timeout: None };
+    let mut options = Options { max_output_tokens: default_max_output_tokens, timeout: None };
     let newline = input.find('\n').unwrap_or(input.len());
     let Some(directive) = input[..newline].trim_end_matches('\r').trim_start().strip_prefix("// @options:") else {
         return Ok((input, options));
@@ -156,27 +171,49 @@ fn summarize_calls(calls: &[sandbox::Call]) -> String {
     format!("Tool calls made before the failure (they are not undone): {}{cancelled}", list.join(", "))
 }
 
+/// Pretty-print single-line JSON objects/arrays when spilling to disk so line-based offset/limit
+/// reading can paginate them instead of seeing a single giant line.
+fn format_for_spill(combined: &str) -> String {
+    combined
+        .split('\n')
+        .map(|line| {
+            let trimmed = line.trim();
+            if matches!(trimmed.as_bytes().first(), Some(b'{' | b'['))
+                && let Ok(value @ (Value::Object(_) | Value::Array(_))) = serde_json::from_str::<Value>(trimmed)
+                && let Ok(pretty) = serde_json::to_string_pretty(&value)
+            {
+                pretty
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// When the text exceeds the token budget, keep its start and end in one item, spill the full text
 /// to a temp file, and put images after it.
 async fn truncate(items: Vec<Item>, max_tokens: usize) -> Vec<Item> {
     let combined = items.iter().filter_map(|i| if let Item::Text(t) = i { Some(t.as_str()) } else { None }).collect::<Vec<_>>().join("\n");
-    let chars = combined.chars().count();
     let budget = max_tokens.saturating_mul(CHARS_PER_TOKEN);
-    if chars <= budget {
+    if combined.chars().count() <= budget {
         return items;
     }
+    let spilled = format_for_spill(&combined);
+    let chars = spilled.chars().count();
     let (head_chars, tail_chars) = (budget / 2, budget - budget / 2);
-    let head: String = combined.chars().take(head_chars).collect();
-    let tail: String = combined.chars().skip(chars - tail_chars).collect();
+    let head: String = spilled.chars().take(head_chars).collect();
+    let tail: String = spilled.chars().skip(chars - tail_chars).collect();
     let removed = (chars - budget).div_ceil(CHARS_PER_TOKEN);
     let mut text = format!(
         "Warning: truncated output (original token count: {})\nTotal output lines: {}\n\n{head}…{removed} tokens truncated…{tail}",
         chars.div_ceil(CHARS_PER_TOKEN),
-        combined.split('\n').count(),
+        spilled.split('\n').count(),
     );
     let saved = async {
-        let path = tools::temp_path("codemode")?;
-        tokio::fs::write(&path, &combined).await?;
+        let (path, mut file) = tools::create_temp("codemode").await?;
+        file.write_all(spilled.as_bytes()).await?;
+        file.flush().await?;
         Ok::<_, std::io::Error>(path)
     };
     text += &match saved.await {
@@ -190,7 +227,7 @@ async fn truncate(items: Vec<Item>, max_tokens: usize) -> Vec<Item> {
 impl Server {
     async fn run(&self, input: &str, context: RequestContext<RoleServer>) -> CallToolResult {
         let started = Instant::now();
-        let (code, options) = match parse_source(input) {
+        let (code, options) = match parse_source(input, self.default_max_output_tokens) {
             Ok(parsed) => parsed,
             Err(error) => return CallToolResult::error(vec![ContentBlock::text(error)]),
         };
@@ -346,7 +383,10 @@ impl Server {
                 servers.iter().map(|s| format!("`{s}`")).collect::<Vec<_>>().join(", ")
             )
         };
-        format!("{}\n\n{mcp}", include_str!("description.md").trim())
+        let body = include_str!("description.md")
+            .trim()
+            .replace("{DEFAULT_MAX_OUTPUT_TOKENS}", &self.default_max_output_tokens.to_string());
+        format!("{body}\n\n{mcp}")
     }
 }
 
@@ -404,8 +444,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         None => json!({}),
     };
+    let default_max_output_tokens = parse_default_max_output_tokens(std::env::var("CODEMODE_DEFAULT_MAX_OUTPUT_TOKENS").ok().as_deref())?;
     tokio::task::spawn_blocking(tools::sweep_temp);
-    let server = Server { registry: watch::Sender::new(Arc::new(Registry::new(&config))), workspace: Default::default(), store: Default::default() };
+    let server = Server {
+        registry: watch::Sender::new(Arc::new(Registry::new(&config))),
+        workspace: Default::default(),
+        store: Default::default(),
+        default_max_output_tokens,
+    };
     let result = async { server.serve(rmcp::transport::stdio()).await?.waiting().await.map_err(Box::from) }.await;
     tools::remove_temp();
     result.map(|_| ())
@@ -424,12 +470,14 @@ mod tests {
 
     #[test]
     fn options_line_is_stripped_but_keeps_line_numbers() {
-        let (code, options) = parse_source("// @options: {\"timeout_ms\": 5}\nthrow 1").unwrap();
-        assert_eq!((code, options.timeout), ("\nthrow 1", Some(Duration::from_millis(5))));
-        assert!(parse_source("// @options: {\"foo\": 1}\nx").unwrap_err().contains("got `foo`"));
-        assert!(parse_source("// @options: {\"timeout_ms\": 0}\nx").is_err());
-        assert!(parse_source("// @options: {}").is_err());
-        assert!(parse_source("```js\nreturn 1\n```").unwrap_err().contains("markdown"));
+        let (code, options) = parse_source("// @options: {\"timeout_ms\": 5}\nthrow 1", 2500).unwrap();
+        assert_eq!((code, options.timeout, options.max_output_tokens), ("\nthrow 1", Some(Duration::from_millis(5)), 2500));
+        assert!(parse_source("// @options: {\"foo\": 1}\nx", DEFAULT_MAX_OUTPUT_TOKENS).unwrap_err().contains("got `foo`"));
+        assert!(parse_source("// @options: {\"timeout_ms\": 0}\nx", DEFAULT_MAX_OUTPUT_TOKENS).is_err());
+        assert!(parse_source("// @options: {}", DEFAULT_MAX_OUTPUT_TOKENS).is_err());
+        assert!(parse_source("```js\nreturn 1\n```", DEFAULT_MAX_OUTPUT_TOKENS).unwrap_err().contains("markdown"));
+        assert_eq!(parse_default_max_output_tokens(Some("2500")).unwrap(), 2500);
+        assert!(parse_default_max_output_tokens(Some("-1")).is_err());
     }
 
     #[tokio::test]
@@ -437,6 +485,18 @@ mod tests {
         let image = || Item::Image { data: "x".into(), mime: "image/png".into() };
         let items = truncate(vec![Item::Text("é".repeat(99)), image(), Item::Text("😀".repeat(9))], 5).await;
         assert!(matches!(&items[..], [Item::Text(t), Item::Image { .. }] if t.contains("tokens truncated")));
+
+        // Single-line JSON output is pretty-printed on spill so offset/limit can paginate it.
+        let minified = serde_json::to_string(&(0..40).map(|i| json!({"id": i, "label": "row"})).collect::<Vec<_>>()).unwrap();
+        let spilled = truncate(vec![Item::Text(minified)], 10).await;
+        let [Item::Text(report)] = &spilled[..] else { panic!("expected one text item") };
+        assert!(report.contains("Total output lines: 162"), "{report}");
+        let start = report.find("[Full output: ").unwrap() + "[Full output: ".len();
+        let end = report[start..].find(" (read with offset/limit)]").unwrap() + start;
+        let path = &report[start..end];
+        let body = std::fs::read_to_string(path).unwrap();
+        assert_eq!(body.lines().count(), 162);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[tokio::test]
@@ -472,7 +532,12 @@ mod tests {
 
     #[test]
     fn concurrent_store_writes_cannot_lose_updates_or_pass_the_limit() {
-        let server = Server { registry: watch::Sender::new(Arc::new(Registry::new(&json!({})))), workspace: Default::default(), store: Default::default() };
+        let server = Server {
+            registry: watch::Sender::new(Arc::new(Registry::new(&json!({})))),
+            workspace: Default::default(),
+            store: Default::default(),
+            default_max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
+        };
         let snapshot = HashMap::new();
         let finished = |reads: &[&str], key: &str, json: &str| Finished {
             value: None,
@@ -559,7 +624,12 @@ mod tests {
     #[tokio::test]
     async fn a_hung_server_cannot_hold_a_script_past_its_timeout() {
         let config = json!({"mcpServers": {"hung": {"command": "sleep", "args": ["60"]}}});
-        let server = Server { registry: watch::Sender::new(Arc::new(Registry::new(&config))), workspace: Default::default(), store: Default::default() };
+        let server = Server {
+            registry: watch::Sender::new(Arc::new(Registry::new(&config))),
+            workspace: Default::default(),
+            store: Default::default(),
+            default_max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
+        };
         let started = Instant::now();
         let registry = server.connect_servers(Some(Duration::from_millis(200))).await;
         assert!(started.elapsed() < Duration::from_secs(2));
@@ -601,6 +671,41 @@ mod tests {
         assert_eq!(tools::file_uri_to_path("file:///tmp/my%20repo"), Some(PathBuf::from("/tmp/my repo")));
         assert_eq!(tools::file_uri_to_path("file://localhost/tmp/a"), Some(PathBuf::from("/tmp/a")));
         assert_eq!(tools::file_uri_to_path("https://example.com/a"), None);
+    }
+
+    #[tokio::test]
+    async fn read_validates_slice_args_streams_lines_and_bash_supports_cwd() {
+        let (path, mut file) = tools::create_temp("codemode-read-test").await.unwrap();
+        file.write_all(b"line1\nline2\nline3\nline4\n").await.unwrap();
+        file.flush().await.unwrap();
+        let path_json = serde_json::to_string(&path).unwrap();
+        let code = format!(
+            r#"return [
+                await tools.read({{ path: {path_json}, offset: 2, limit: 2 }}),
+                await tools.read({{ path: {path_json}, offset: 0 }}).catch((e) => e.message),
+                await tools.read({{ path: {path_json}, limit: -1 }}).catch((e) => e.message),
+                await tools.read({{ path: {path_json}, offset: "2" }}).catch((e) => e.message),
+                (await tools.bash({{ command: "pwd -P", cwd: "/tmp" }})).output.trim(),
+            ]"#
+        );
+        let value = run(&code, Some(5000)).await.result.unwrap().value.unwrap();
+        let rows: Vec<String> = serde_json::from_str(&value).unwrap();
+        assert_eq!(rows[0], "line2\nline3\n");
+        assert!(rows[1].contains("offset must be a positive integer"));
+        assert!(rows[2].contains("limit must be a positive integer"));
+        assert!(rows[3].contains("offset must be a positive integer"));
+        assert!(rows[4].ends_with("/tmp"), "{rows:?}");
+        std::fs::remove_file(path).unwrap();
+        assert_ne!(tools::temp_path("uniq").unwrap(), tools::temp_path("uniq").unwrap());
+    }
+
+    #[tokio::test]
+    async fn failed_stdio_server_includes_stderr_tail() {
+        let config = json!({"mcpServers": {"crash": {"command": "sh", "args": ["-c", "echo 'missing API_KEY' >&2; exit 1"]}}});
+        let registry = Registry::new(&config);
+        let (connecting, due) = registry.start_due().unwrap();
+        let failed = connecting.with(due.into_iter().next().unwrap().open().await);
+        assert!(failed.namespaces_json.contains("missing API_KEY"), "{}", failed.namespaces_json);
     }
 
     #[test]

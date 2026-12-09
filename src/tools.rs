@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -53,11 +54,12 @@ fn builtins() -> Vec<Tool> {
     vec![
         builtin(
             "bash",
-            "Run a bash command in the working directory, stderr merged into stdout. A non-zero exit resolves; a timeout rejects.",
+            "Run a bash command in the working directory (or cwd), stderr merged into stdout. A non-zero exit resolves; a timeout rejects.",
             "{ output, truncated, full_output_path?, exit_code, wall_time_seconds }",
             Target::Bash,
             json!({"type": "object", "required": ["command"], "properties": {
                 "command": {"type": "string"},
+                "cwd": {"type": "string", "description": "Working directory for the command"},
                 "timeout": {"type": "number", "description": "Seconds before the command is killed"}}}),
         ),
         builtin(
@@ -305,6 +307,43 @@ pub(crate) fn tool_allowed(server: &Value, tool_name: &str) -> bool {
     !list("disabledTools").contains(&tool_name)
 }
 
+const STDERR_TAIL_LIMIT: usize = 4096;
+
+struct StderrCapture {
+    tail: Arc<Mutex<Vec<u8>>>,
+    done: tokio::sync::oneshot::Receiver<()>,
+}
+
+impl StderrCapture {
+    fn spawn(mut stderr: tokio::process::ChildStderr) -> Self {
+        let tail = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let (done_tx, done) = tokio::sync::oneshot::channel();
+        let sink = tail.clone();
+        tokio::spawn(async move {
+            let mut buf = [0u8; 4096];
+            while let Ok(n @ 1..) = stderr.read(&mut buf).await {
+                let mut guard = sink.lock().unwrap_or_else(PoisonError::into_inner);
+                guard.extend_from_slice(&buf[..n]);
+                if guard.len() > STDERR_TAIL_LIMIT {
+                    let drop = guard.len() - STDERR_TAIL_LIMIT;
+                    guard.drain(..drop);
+                }
+            }
+            let _ = done_tx.send(());
+        });
+        Self { tail, done }
+    }
+
+    async fn annotate(self, error: String) -> String {
+        let _ = tokio::time::timeout(Duration::from_millis(50), self.done).await;
+        let bytes = self.tail.lock().unwrap_or_else(PoisonError::into_inner);
+        let start = bytes.iter().take(4).position(|b| b & 0xC0 != 0x80).unwrap_or(0);
+        let text = String::from_utf8_lossy(&bytes[start..]);
+        let text = text.trim();
+        if text.is_empty() { error } else { format!("{error}\nstderr:\n{text}") }
+    }
+}
+
 async fn connect(server: &Value) -> Result<(Client, Vec<rmcp::model::Tool>), String> {
     let strings = |key: &str| -> Vec<(String, String)> {
         let map = server.get(key).and_then(Value::as_object);
@@ -315,6 +354,7 @@ async fn connect(server: &Value) -> Result<(Client, Vec<rmcp::model::Tool>), Str
     if server.get("type").and_then(Value::as_str) == Some("sse") || server.get("sseUrl").is_some() {
         return Err("SSE servers are not supported. Most also serve streamable HTTP: use \"type\": \"http\" with that URL, often ending in /mcp".into());
     }
+    let mut stderr = None;
     let client = if let Some(url) = server.get("url").or_else(|| server.get("serverUrl")).and_then(Value::as_str) {
         let headers = strings("headers")
             .into_iter()
@@ -333,14 +373,22 @@ async fn connect(server: &Value) -> Result<(Client, Vec<rmcp::model::Tool>), Str
             .env("CODEMODE_MCP_NESTED", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .kill_on_drop(true);
         let mut child = cmd.spawn().map_err(|e| e.to_string())?;
         let (stdin, stdout) = (child.stdin.take().ok_or("no stdin")?, child.stdout.take().ok_or("no stdout")?);
+        stderr = child.stderr.take().map(StderrCapture::spawn);
         let (read, write) = tokio::io::duplex(64 * 1024);
         tokio::spawn(relay(stdout, write));
-        ().serve((Relayed { read, _child: child }, stdin)).await.map_err(|e| e.to_string())?
+        match ().serve((Relayed { read, _child: child }, stdin)).await {
+            Ok(client) => client,
+            Err(e) => return Err(match stderr { Some(s) => s.annotate(e.to_string()).await, None => e.to_string() }),
+        }
     };
-    let tools = client.list_all_tools().await.map_err(|e| e.to_string())?;
+    let tools = match client.list_all_tools().await {
+        Ok(tools) => tools,
+        Err(e) => return Err(match stderr { Some(s) => s.annotate(e.to_string()).await, None => e.to_string() }),
+    };
     Ok((Arc::new(client), tools))
 }
 
@@ -415,10 +463,13 @@ fn str_arg<'a>(args: &'a Map<String, Value>, key: &str) -> Result<&'a str, Strin
     args.get(key).and_then(Value::as_str).ok_or_else(|| format!("missing string argument \"{key}\""))
 }
 
+static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
 /// Unique temp file path for spilled output, in a directory only this user can read.
 pub fn temp_path(prefix: &str) -> std::io::Result<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let seq = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
     let dir = temp_dir(std::process::id());
     match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
         // On a shared /tmp another user can create the path first, so reuse only our own private directory.
@@ -431,7 +482,14 @@ pub fn temp_path(prefix: &str) -> std::io::Result<PathBuf> {
         }
         result => result?,
     }
-    Ok(dir.join(format!("{prefix}-{nanos:x}.txt")))
+    Ok(dir.join(format!("{prefix}-{nanos:x}-{seq:x}.txt")))
+}
+
+/// Create a brand-new temp file (`O_EXCL`), guaranteeing concurrent spills never overwrite each other.
+pub async fn create_temp(prefix: &str) -> std::io::Result<(PathBuf, tokio::fs::File)> {
+    let path = temp_path(prefix)?;
+    let file = tokio::fs::OpenOptions::new().write(true).create_new(true).open(&path).await?;
+    Ok((path, file))
 }
 
 /// A process's directory for spilled output. The model may read those files later in the session,
@@ -485,8 +543,7 @@ impl Output {
                 self.spilled += room;
             }
             None if self.kept.len() > BASH_OUTPUT_LIMIT => {
-                let path = temp_path("codemode-bash")?;
-                let mut file = tokio::fs::File::create(&path).await?;
+                let (path, mut file) = create_temp("codemode-bash").await?;
                 file.write_all(&self.kept).await?;
                 self.spilled = self.kept.len();
                 self.head = self.kept[..half].to_vec();
@@ -556,6 +613,11 @@ fn resolve_path(cwd: Option<&Path>, path: &str) -> PathBuf {
 
 async fn bash(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<Value, String> {
     let command = str_arg(args, "command")?;
+    let run_dir = match args.get("cwd") {
+        None | Some(Value::Null) => cwd.map(Path::to_path_buf),
+        Some(Value::String(dir)) if !dir.is_empty() => Some(resolve_path(cwd, dir)),
+        Some(_) => return Err("cwd must be a non-empty string".into()),
+    };
     let timeout = match args.get("timeout") {
         None | Some(Value::Null) => None,
         Some(t) => Some(
@@ -568,7 +630,7 @@ async fn bash(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<Value, St
     let started = Instant::now();
     let mut cmd = tokio::process::Command::new("bash");
     cmd.arg("-c").arg(format!("exec 2>&1; {command}")).stdin(Stdio::null()).stdout(Stdio::piped()).process_group(0);
-    if let Some(dir) = cwd {
+    if let Some(dir) = run_dir {
         cmd.current_dir(dir);
     }
     let mut child = cmd.spawn().map_err(|e| format!("failed to start bash: {e}"))?;
@@ -624,19 +686,20 @@ impl Drop for KillGroup {
     }
 }
 
-/// A UTF-8 file's text, for `read` and `edit`. Regular files only: a device like /dev/zero never
-/// ends and a FIFO can block forever, and a started read cannot be cancelled, so either would hold
-/// the server's memory or a thread past the script.
+/// Past this, a file or returned slice would not fit in the script's heap anyway.
+const READ_LIMIT: usize = 64 * 1024 * 1024;
+
+/// A UTF-8 file's text, for whole-file `read` and `edit`. Regular files only: a device like
+/// /dev/zero never ends and a FIFO can block forever, and a started read cannot be cancelled, so
+/// either would hold the server's memory or a thread past the script.
 async fn read_text(path: &str, cwd: Option<&Path>) -> Result<String, String> {
-    // Past this, a file would not fit in the script's heap anyway.
-    const READ_LIMIT: u64 = 64 * 1024 * 1024;
     let resolved = resolve_path(cwd, path);
     let meta = tokio::fs::metadata(&resolved).await.map_err(|e| format!("{path}: {e}"))?;
     if !meta.is_file() {
         return Err(format!("{path} is not a regular file; use bash for directories, devices, and pipes"));
     }
-    if meta.len() > READ_LIMIT {
-        return Err(format!("{path} is {} bytes, past the 64 MiB limit, so use bash (head, sed, grep) on large files", meta.len()));
+    if meta.len() > READ_LIMIT as u64 {
+        return Err(format!("{path} is {} bytes, past the 64 MiB limit; pass offset/limit or use bash (head, sed, grep) on large files", meta.len()));
     }
     tokio::fs::read_to_string(&resolved).await.map_err(|e| match e.kind() {
         std::io::ErrorKind::InvalidData => format!("{path} is not UTF-8 text; use bash (base64, xxd) for binary files"),
@@ -644,15 +707,82 @@ async fn read_text(path: &str, cwd: Option<&Path>) -> Result<String, String> {
     })
 }
 
+fn positive_int_arg(args: &Map<String, Value>, key: &str) -> Result<Option<usize>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => {
+            let n = v.as_u64().filter(|&n| n >= 1).ok_or_else(|| format!("{key} must be a positive integer"))?;
+            Ok(Some(usize::try_from(n).unwrap_or(usize::MAX)))
+        }
+    }
+}
+
+/// Stream a line slice from a regular file without loading the whole file into memory, so large
+/// bash spill files (up to 256 MiB) can be paginated with `offset`/`limit`.
+async fn read_slice(path: &str, cwd: Option<&Path>, offset: usize, limit: Option<usize>) -> Result<String, String> {
+    let resolved = resolve_path(cwd, path);
+    let meta = tokio::fs::metadata(&resolved).await.map_err(|e| format!("{path}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("{path} is not a regular file; use bash for directories, devices, and pipes"));
+    }
+    let file = tokio::fs::File::open(&resolved).await.map_err(|e| format!("{path}: {e}"))?;
+    let mut reader = tokio::io::BufReader::with_capacity(64 * 1024, file);
+    let mut to_skip = offset - 1;
+    while to_skip > 0 {
+        let buf = reader.fill_buf().await.map_err(|e| format!("{path}: {e}"))?;
+        if buf.is_empty() {
+            return Ok(String::new());
+        }
+        let mut consumed = 0;
+        for (i, &b) in buf.iter().enumerate() {
+            if b == b'\n' {
+                to_skip -= 1;
+                consumed = i + 1;
+                if to_skip == 0 {
+                    break;
+                }
+            }
+        }
+        if to_skip > 0 {
+            consumed = buf.len();
+        }
+        reader.consume(consumed);
+    }
+
+    let mut remaining = limit.unwrap_or(usize::MAX);
+    let mut out = Vec::new();
+    while remaining > 0 {
+        let buf = reader.fill_buf().await.map_err(|e| format!("{path}: {e}"))?;
+        if buf.is_empty() {
+            break;
+        }
+        let mut take_bytes = buf.len();
+        for (i, &b) in buf.iter().enumerate() {
+            if b == b'\n' {
+                remaining -= 1;
+                if remaining == 0 {
+                    take_bytes = i + 1;
+                    break;
+                }
+            }
+        }
+        if out.len() + take_bytes > READ_LIMIT {
+            return Err(format!("{path}: requested slice exceeds the 64 MiB limit; use a smaller limit or bash (head, sed, grep)"));
+        }
+        out.extend_from_slice(&buf[..take_bytes]);
+        reader.consume(take_bytes);
+    }
+    String::from_utf8(out).map_err(|_| format!("{path} is not UTF-8 text; use bash (base64, xxd) for binary files"))
+}
+
 async fn read(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<String, String> {
     let path = str_arg(args, "path")?;
-    let text = read_text(path, cwd).await?;
-    let lines = |key| args.get(key).and_then(Value::as_u64).map(|n| usize::try_from(n).unwrap_or(usize::MAX));
-    let (offset, limit) = (lines("offset").unwrap_or(1).max(1), lines("limit"));
-    if offset == 1 && limit.is_none() {
-        return Ok(text);
+    let offset = positive_int_arg(args, "offset")?;
+    let limit = positive_int_arg(args, "limit")?;
+    if offset.is_none() && limit.is_none() {
+        return read_text(path, cwd).await;
     }
-    Ok(text.split_inclusive('\n').skip(offset - 1).take(limit.unwrap_or(usize::MAX)).collect())
+    read_slice(path, cwd, offset.unwrap_or(1), limit).await
 }
 
 async fn write(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<String, String> {

@@ -19,7 +19,7 @@ agy plugin list
 
 Start a new session afterwards. The plugin:
 
-- Registers `codemode-mcp` with `eager: true` so `codemode` is directly callable without lazy-loading overhead, and sets a 600-second call timeout.
+- Registers `codemode-mcp` with `eager: true` so `codemode` is directly callable without lazy-loading overhead, sets a 600-second call timeout, and sets `CODEMODE_DEFAULT_MAX_OUTPUT_TOKENS=2500` so `codemode` handles output truncation and spill files before Antigravity's own tool-output truncation kicks in.
 - Adds an always-on rule (`rules/codemode.md`) guiding when to batch with `codemode` versus calling native tools directly.
 - Adds the `/codemode` skill (`skills/codemode/SKILL.md`) with orchestration patterns and sandbox tips.
 

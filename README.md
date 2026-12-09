@@ -34,7 +34,7 @@ claude mcp add codemode -- codemode-mcp ~/.config/codemode/servers.json
 
 ### Google Antigravity (`agy` CLI, App, IDE)
 
-Install the bundled Antigravity plugin (eager-loads `codemode` so it avoids lazy-loading round trips, sets a 600-second timeout, and includes an always-on rule plus the `/codemode` skill):
+Install the bundled Antigravity plugin (eager-loads `codemode` so it avoids lazy-loading round trips, sets `CODEMODE_DEFAULT_MAX_OUTPUT_TOKENS=2500` below `agy`'s tool-output truncation threshold, sets a 600-second timeout, and includes an always-on routing rule plus the `/codemode` skill):
 
 ```sh
 agy plugin install ./antigravity-plugin
@@ -101,7 +101,7 @@ The input is raw JavaScript, run as the body of an async function: top-level `aw
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `max_output_tokens` | 10000 | Output budget. Longer output keeps its start and end, and the full text is saved to a temp file whose path is in the result. Temp files last until the server exits. |
+| `max_output_tokens` | 10000 (or `CODEMODE_DEFAULT_MAX_OUTPUT_TOKENS`) | Output budget. Longer output keeps its start and end, and the full text (with single-line JSON pretty-printed) is saved to a temp file whose path is in the result. Temp files last until the server exits. |
 | `timeout_ms` | none | Hard deadline for the whole call, including any wait for servers to connect. |
 
 The result starts with `Script completed` or `Script failed`, the wall time, and the output. A failed script keeps its partial output, then `Script error:`, the error, and the tool calls made before the failure. Calls still running when a script ends are cancelled: bash commands are killed with their child processes, while a file write or MCP call already under way may still take effect.
@@ -124,8 +124,8 @@ The result starts with `Script completed` or `Script failed`, the wall time, and
 
 | Tool | Resolves to |
 | --- | --- |
-| `bash({ command, timeout? })` | `{ output, truncated, full_output_path?, exit_code, wall_time_seconds }`, also for non-zero exits. stderr is merged into stdout. Output past 1 MiB keeps its first and last 512 KiB, and `full_output_path` holds the first 256 MiB. |
-| `read({ path, offset?, limit? })` | The text of a regular file. `offset` is a 1-based line. |
+| `bash({ command, cwd?, timeout? })` | `{ output, truncated, full_output_path?, exit_code, wall_time_seconds }`, also for non-zero exits. stderr is merged into stdout. Output past 1 MiB keeps its first and last 512 KiB, and `full_output_path` holds the first 256 MiB. |
+| `read({ path, offset?, limit? })` | The text of a regular file. `offset` is a 1-based line, `limit` a line count; when either is set, the file is streamed line-by-line so large spill files can be paginated. |
 | `write({ path, content })` | A confirmation. Creates parent directories. |
 | `edit({ path, old_string, new_string, replace_all? })` | A confirmation. `old_string` must match once unless `replace_all` is set. |
 | `mcp__<server>__<tool>(args)` | The MCP `CallToolResult`, including `isError`. |

@@ -6,7 +6,7 @@ Run JavaScript code to orchestrate/compose tool calls. Only the script's output 
 - Runs raw JavaScript: no Node, no file system, no network, no timers. Reach the outside world only through tools.
 - Accepts raw JavaScript source text, not JSON, quoted strings, or markdown code fences.
 - You may optionally start the input with a first line like `// @options: {"max_output_tokens": 1000, "timeout_ms": 60000}`.
-- `max_output_tokens` sets the token budget for the script's output. Defaults to 10000 tokens. Longer output keeps its start and end, and the full text is saved to a temp file whose path is in the result.
+- `max_output_tokens` sets the token budget for the script's output. Defaults to {DEFAULT_MAX_OUTPUT_TOKENS} tokens. Longer output keeps its start and end, and the full text is saved to a temp file whose path is in the result.
 - `timeout_ms` sets a hard deadline for the whole script. By default there is none.
 - When the script ends, calls that are still running are cancelled and unawaited promises are discarded. Cancelled bash commands are killed; a cancelled file write or MCP call may still take effect.
 - Tool calls are real and have side effects. If the script fails partway, earlier calls are not undone.
@@ -25,7 +25,7 @@ Global helpers:
 - `return value` at the top level appends the value like `text()`.
 
 Built-in tools:
-- `tools.bash({ command, timeout? })`: runs bash in the working directory with stderr merged into stdout. `timeout` is in seconds. Resolves to `{ output, truncated, full_output_path?, exit_code, wall_time_seconds }`, also for non-zero exit codes. Output past 1 MiB keeps its first and last 512 KiB and sets `truncated` and `full_output_path`, a file of the first 256 MiB.
-- `tools.read({ path, offset?, limit? })`: resolves to the text of a regular file. `offset` is a 1-based line, `limit` a line count.
+- `tools.bash({ command, cwd?, timeout? })`: runs bash in the working directory (or `cwd`, resolved against it) with stderr merged into stdout. `timeout` is in seconds. Resolves to `{ output, truncated, full_output_path?, exit_code, wall_time_seconds }`, also for non-zero exit codes. Output past 1 MiB keeps its first and last 512 KiB and sets `truncated` and `full_output_path`, a file of the first 256 MiB.
+- `tools.read({ path, offset?, limit? })`: resolves to the text of a regular file. `offset` is a 1-based line, `limit` a line count (streamed when set, so large spill files can be paginated).
 - `tools.write({ path, content })`: writes the file, creating parent directories.
 - `tools.edit({ path, old_string, new_string, replace_all? })`: replaces text; `old_string` must match exactly once unless `replace_all` is set.
