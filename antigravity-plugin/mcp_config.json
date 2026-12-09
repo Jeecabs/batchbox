@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "js": {
+      "command": "sh",
+      "args": ["${PLUGIN_ROOT}/scripts/codemode-mcp.sh"],
+      "timeoutSeconds": 600,
+      "tools": {
+        "codemode": {
+          "eager": true
+        }
+      }
+    }
+  }
+}

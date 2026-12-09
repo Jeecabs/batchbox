@@ -1,0 +1,612 @@
+//! codemode MCP server: one `codemode` tool that runs a JavaScript script in a QuickJS sandbox.
+//! Scripts call built-in tools and downstream MCP servers, and only their output reaches the model.
+
+mod sandbox;
+mod tools;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use rmcp::model::{
+    CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities,
+    ServerConfig, Tool,
+};
+use rmcp::service::{NotificationContext, RequestContext};
+use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
+use serde_json::{Value, json};
+use tokio::sync::watch;
+
+use sandbox::{Finished, Item, Script, Status};
+use tools::Registry;
+
+const CHARS_PER_TOKEN: usize = 4;
+const DEFAULT_MAX_OUTPUT_TOKENS: usize = 10_000;
+/// Largest `timeout_ms`, matching pi.
+const MAX_TIMEOUT_MS: u64 = 2_147_483_647;
+/// Total `store()` size in UTF-16 units of key and JSON, as MAX_TOTAL in prelude.js counts it.
+const STORE_LIMIT: usize = 1_048_576;
+
+struct Server {
+    /// The current tools. Each script takes a snapshot; connect tasks publish a new registry as each
+    /// downstream server finishes connecting, so no script holds a lock while a server is slow.
+    registry: watch::Sender<Arc<Registry>>,
+    /// Workspace directory from MCP `roots/list` (needed when a host spawns plugin servers in the
+    /// plugin directory instead of the active workspace). `None` means unqueried or invalidated.
+    workspace: Mutex<Option<Option<Arc<PathBuf>>>>,
+    /// `store()` values: key -> JSON text. Lives as long as the client session's server process.
+    store: Mutex<HashMap<String, String>>,
+}
+
+#[derive(Debug)]
+struct Options {
+    max_output_tokens: usize,
+    timeout: Option<Duration>,
+}
+
+const SUPPORTED: &str = "`max_output_tokens` and `timeout_ms`";
+
+/// Split an optional first-line `// @options: {...}` from the script.
+fn parse_source(input: &str) -> Result<(&str, Options), String> {
+    if input.trim().is_empty() {
+        return Err("Expected JavaScript source text (non-empty). Provide JS only, optionally with a first line `// @options: {\"max_output_tokens\": 1000}`.".into());
+    }
+    // Otherwise the fence parses as a tagged template and fails with a bare "not a function".
+    if input.trim_start().starts_with("```") {
+        return Err("Expected raw JavaScript, not a markdown code block. Send the code without ``` fences.".into());
+    }
+    let mut options = Options { max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS, timeout: None };
+    let newline = input.find('\n').unwrap_or(input.len());
+    let Some(directive) = input[..newline].trim_end_matches('\r').trim_start().strip_prefix("// @options:") else {
+        return Ok((input, options));
+    };
+    // Keep the newline so line numbers in errors match the script as written.
+    let code = &input[newline..];
+    if code.trim().is_empty() {
+        return Err("The @options line must be followed by JavaScript source on subsequent lines".into());
+    }
+    let fields = match serde_json::from_str::<Value>(directive.trim()) {
+        Ok(Value::Object(fields)) => fields,
+        Ok(_) => return Err(format!("@options must be a JSON object with supported fields {SUPPORTED}")),
+        Err(e) => return Err(format!("@options must be valid JSON with supported fields {SUPPORTED}: {e}")),
+    };
+    for (key, value) in fields {
+        let n = value.as_u64().filter(|n| *n <= (1 << 53));
+        match key.as_str() {
+            "max_output_tokens" => {
+                let n = n.ok_or("@options field `max_output_tokens` must be a non-negative safe integer")?;
+                // Past usize (32-bit targets) the budget is unlimited anyway.
+                options.max_output_tokens = usize::try_from(n).unwrap_or(usize::MAX)
+            }
+            "timeout_ms" => {
+                let ms = n.filter(|n| (1..=MAX_TIMEOUT_MS).contains(n));
+                options.timeout = Some(Duration::from_millis(ms.ok_or(format!("@options field `timeout_ms` must be a positive integer up to {MAX_TIMEOUT_MS}"))?));
+            }
+            _ => return Err(format!("@options only supports {SUPPORTED}; got `{key}`")),
+        }
+    }
+    Ok((code, options))
+}
+
+/// Expand `${VAR}` and `${VAR:-default}` in every config string, as Claude Code does for `.mcp.json`,
+/// so a copied config sends the token and not the literal `${GITHUB_TOKEN}`. An unset variable
+/// with no default is an error, like in Claude Code.
+fn expand_env(value: &mut Value) -> Result<(), String> {
+    match value {
+        Value::String(text) => {
+            let mut expanded = String::new();
+            let mut rest = text.as_str();
+            while let Some(start) = rest.find("${") {
+                let Some(len) = rest[start..].find('}') else { break };
+                let inner = &rest[start + 2..start + len];
+                let (name, default) = inner.split_once(":-").map_or((inner, None), |(name, default)| (name, Some(default)));
+                // Like the shell, `:-` also replaces a variable that is set but empty.
+                let found = std::env::var(name).ok().filter(|v| !v.is_empty() || default.is_none()).or(default.map(str::to_owned));
+                expanded += &rest[..start];
+                expanded += &found.ok_or(format!("environment variable {name} is not set and has no default"))?;
+                rest = &rest[start + len + 1..];
+            }
+            *text = expanded + rest;
+        }
+        Value::Array(items) => items.iter_mut().try_for_each(expand_env)?,
+        Value::Object(fields) => fields.values_mut().try_for_each(expand_env)?,
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Join adjacent text items with a newline, so clients that concatenate content blocks do not run
+/// one `console.log` into the next.
+fn merge_text(items: Vec<Item>) -> Vec<Item> {
+    let mut merged: Vec<Item> = Vec::with_capacity(items.len());
+    for item in items {
+        match (merged.last_mut(), item) {
+            (Some(Item::Text(last)), Item::Text(text)) => {
+                last.push('\n');
+                last.push_str(&text);
+            }
+            (_, item) => merged.push(item),
+        }
+    }
+    merged
+}
+
+/// "Tool calls made before the failure" with repeats counted, so a failed fan-out of hundreds of
+/// calls reads `bash (ok), bash (cancelled) ×199` instead of listing each one.
+fn summarize_calls(calls: &[sandbox::Call]) -> String {
+    if calls.is_empty() {
+        return "No tool calls were made.".to_owned();
+    }
+    let mut groups: Vec<(&str, Status, usize)> = vec![];
+    for call in calls {
+        match groups.iter_mut().find(|(name, status, _)| *name == call.name && *status == call.status) {
+            Some(group) => group.2 += 1,
+            None => groups.push((&call.name, call.status, 1)),
+        }
+    }
+    let list: Vec<_> = groups.iter().map(|(name, status, n)| if *n == 1 { format!("{name} ({status})") } else { format!("{name} ({status}) ×{n}") }).collect();
+    // A file operation already on a blocking thread cannot be stopped, and an MCP server may finish a
+    // request its client stopped waiting for, so "cancelled" alone would read as "never happened".
+    let cancelled = if groups.iter().any(|(_, status, _)| *status == Status::Cancelled) {
+        "\nCancelled calls were still running when the script ended: bash commands were killed, but other calls may have taken effect."
+    } else {
+        ""
+    };
+    format!("Tool calls made before the failure (they are not undone): {}{cancelled}", list.join(", "))
+}
+
+/// When the text exceeds the token budget, keep its start and end in one item, spill the full text
+/// to a temp file, and put images after it.
+async fn truncate(items: Vec<Item>, max_tokens: usize) -> Vec<Item> {
+    let combined = items.iter().filter_map(|i| if let Item::Text(t) = i { Some(t.as_str()) } else { None }).collect::<Vec<_>>().join("\n");
+    let chars = combined.chars().count();
+    let budget = max_tokens.saturating_mul(CHARS_PER_TOKEN);
+    if chars <= budget {
+        return items;
+    }
+    let (head_chars, tail_chars) = (budget / 2, budget - budget / 2);
+    let head: String = combined.chars().take(head_chars).collect();
+    let tail: String = combined.chars().skip(chars - tail_chars).collect();
+    let removed = (chars - budget).div_ceil(CHARS_PER_TOKEN);
+    let mut text = format!(
+        "Warning: truncated output (original token count: {})\nTotal output lines: {}\n\n{head}…{removed} tokens truncated…{tail}",
+        chars.div_ceil(CHARS_PER_TOKEN),
+        combined.split('\n').count(),
+    );
+    let saved = async {
+        let path = tools::temp_path("codemode")?;
+        tokio::fs::write(&path, &combined).await?;
+        Ok::<_, std::io::Error>(path)
+    };
+    text += &match saved.await {
+        Ok(path) => format!("\n\n[Full output: {} (read with offset/limit)]", path.display()),
+        Err(e) => format!("\n\n[Could not save the full output: {e}]"),
+    };
+    let images = items.into_iter().filter(|i| matches!(i, Item::Image { .. }));
+    std::iter::once(Item::Text(text)).chain(images).collect()
+}
+
+impl Server {
+    async fn run(&self, input: &str, context: RequestContext<RoleServer>) -> CallToolResult {
+        let started = Instant::now();
+        let (code, options) = match parse_source(input) {
+            Ok(parsed) => parsed,
+            Err(error) => return CallToolResult::error(vec![ContentBlock::text(error)]),
+        };
+        // `timeout_ms` covers the whole call, so waiting on servers counts against it too.
+        let registry = tokio::select! {
+            registry = self.connect_servers(options.timeout) => registry,
+            // The sandbox sees the same cancellation and ends the script at once.
+            () = context.ct.cancelled() => self.registry.borrow().clone(),
+        };
+        let cwd = self.resolve_workspace(&context).await;
+        let snapshot = self.store.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let outcome = match options.timeout.filter(|timeout| started.elapsed() >= *timeout) {
+            // The wait used the whole budget, so the script would only start past its deadline.
+            Some(timeout) => {
+                let servers = registry.awaited_servers().join(", ");
+                let error = format!("Script timed out: the {} ms timeout ran out while MCP servers were connecting ({servers})", timeout.as_millis());
+                sandbox::Outcome { items: vec![], result: Err(error), calls: vec![] }
+            }
+            None => {
+                let script = Script { code: code.to_owned(), started, timeout: options.timeout, registry, cwd, store: snapshot.clone() };
+                sandbox::run(script, context.ct.cancelled_owned()).await
+            }
+        };
+
+        let mut items = outcome.items;
+        let result = outcome.result.and_then(|finished| self.commit(&snapshot, finished));
+        let ok = result.is_ok();
+        match result {
+            // A returned value is added like text(): strings as is, other values as JSON.
+            Ok(Some(json)) => {
+                let text = match serde_json::from_str(&json) {
+                    Ok(Value::String(s)) => s,
+                    _ => json,
+                };
+                items.push(Item::Text(text));
+            }
+            Ok(None) => {}
+            Err(error) => items.push(Item::Text(format!("Script error:\n{error}\n\n{}", summarize_calls(&outcome.calls)))),
+        }
+        let header = format!(
+            "{}\nWall time {:.1} seconds\nOutput:\n",
+            if ok { "Script completed" } else { "Script failed" },
+            started.elapsed().as_secs_f64()
+        );
+        let content = std::iter::once(ContentBlock::text(header))
+            .chain(truncate(merge_text(items), options.max_output_tokens).await.into_iter().map(|item| match item {
+                Item::Text(text) => ContentBlock::text(text),
+                Item::Image { data, mime } => ContentBlock::image(data, mime),
+            }))
+            .collect();
+        if ok { CallToolResult::success(content) } else { CallToolResult::error(content) }
+    }
+
+    /// Keep a successful script's `store()` writes, and resolve to its return value. Scripts run on a
+    /// snapshot, so concurrent ones could lose updates and together pass the size limit each checked
+    /// alone. Writes are dropped, failing the script, when a key it loaded has changed since or when
+    /// they would pass STORE_LIMIT.
+    fn commit(&self, snapshot: &HashMap<String, String>, finished: Finished) -> Result<Option<String>, String> {
+        if finished.writes.is_empty() {
+            return Ok(finished.value);
+        }
+        let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(key) = finished.reads.iter().find(|key| store.get(*key) != snapshot.get(*key)) {
+            return Err(format!(
+                "Another script changed store key {key:?} while this one ran, so this script's store() writes were not kept. Its tool calls still happened."
+            ));
+        }
+        let mut next = store.clone();
+        for (key, json) in finished.writes {
+            match json {
+                Some(json) => next.insert(key, json),
+                None => next.remove(&key),
+            };
+        }
+        let size: usize = next.iter().map(|(key, json)| key.encode_utf16().count() + json.encode_utf16().count()).sum();
+        if size > STORE_LIMIT {
+            return Err(format!(
+                "store is full: with other scripts' writes, this script's would pass {STORE_LIMIT} characters of JSON, so they were not kept. Its tool calls still happened."
+            ));
+        }
+        *store = next;
+        Ok(finished.value)
+    }
+
+    /// Start connecting every downstream server that is due, then return the registry a script should
+    /// run against. Connects run as background tasks; this waits, at most `wait`, only for a server's
+    /// first connect or its reconnect after it exited, since a script likely needs those tools. A
+    /// retry of a server that failed is never waited for: a hung server would stall every script.
+    async fn connect_servers(&self, wait: Option<Duration>) -> Arc<Registry> {
+        let mut due = vec![];
+        self.registry.send_if_modified(|current| match current.start_due() {
+            Some((marked, connections)) => {
+                *current = Arc::new(marked);
+                due = connections;
+                true
+            }
+            None => false,
+        });
+        for connection in due {
+            let registry = self.registry.clone();
+            tokio::spawn(async move {
+                let connection = connection.open().await;
+                registry.send_modify(|current| *current = Arc::new(current.with(connection)));
+            });
+        }
+        let mut changes = self.registry.subscribe();
+        let ready = async {
+            let _ = changes.wait_for(|registry| !registry.has_awaited_connects()).await;
+        };
+        match wait {
+            Some(wait) => {
+                // Out of time: the script runs with the servers still connecting listed as such.
+                let _ = tokio::time::timeout(wait, ready).await;
+            }
+            None => ready.await,
+        }
+        self.registry.borrow().clone()
+    }
+
+    /// Resolve the active workspace directory via MCP `roots/list` when the client supports it.
+    /// Hosts like Antigravity spawn plugin MCP servers in the plugin directory and expose the
+    /// user's workspace through `roots`; clients without `roots` fall back to the process cwd.
+    #[allow(deprecated)] // Antigravity still exposes workspace roots via roots/list.
+    async fn resolve_workspace(&self, context: &RequestContext<RoleServer>) -> Option<Arc<PathBuf>> {
+        if let Some(cached) = self.workspace.lock().unwrap_or_else(PoisonError::into_inner).clone() {
+            return cached;
+        }
+        if context.client_capabilities().is_none_or(|c| c.roots.is_none()) {
+            *self.workspace.lock().unwrap_or_else(PoisonError::into_inner) = Some(None);
+            return None;
+        }
+        let Ok(Ok(result)) = tokio::time::timeout(Duration::from_secs(2), context.peer.list_roots()).await else {
+            return None;
+        };
+        let dir = result
+            .roots
+            .iter()
+            .filter_map(|root| tools::file_uri_to_path(&root.uri))
+            .find(|path| path.is_dir())
+            .map(Arc::new);
+        *self.workspace.lock().unwrap_or_else(PoisonError::into_inner) = Some(dir.clone());
+        dir
+    }
+
+    fn description(&self) -> String {
+        let registry = self.registry.borrow();
+        let servers = registry.server_names();
+        let mcp = if servers.is_empty() {
+            "No MCP servers are configured.".to_owned()
+        } else {
+            format!(
+                "MCP servers: {}. Their tools are `tools.mcp__<server>__<tool>`, resolve to the MCP CallToolResult `{{ content, structuredContent?, isError? }}`, and are not listed here: find them with `searchTools(query)`, `describeTool(name)`, `describeNamespace(server)`, or `ALL_TOOLS`.",
+                servers.iter().map(|s| format!("`{s}`")).collect::<Vec<_>>().join(", ")
+            )
+        };
+        format!("{}\n\n{mcp}", include_str!("description.md").trim())
+    }
+}
+
+impl ServerHandler for Server {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")))
+            .with_instructions(
+                "codemode runs a JavaScript script that calls tools and returns only what the script outputs, so intermediate results never enter your context and many calls cost one round trip. \
+                 Reach for it when a task needs several tool calls (run independent ones together with await Promise.allSettled([...])), a loop over many items, or one piece of a large result. \
+                 For a single call whose full output you want, call the tool directly.",
+            )
+    }
+
+    async fn list_tools(&self, _: Option<PaginatedRequestParams>, context: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
+        let schema = json!({"type": "object", "required": ["code"], "properties": {"code": {"type": "string",
+            "description": "Raw JavaScript source. Top-level await and return work. May start with a `// @options: {\"max_output_tokens\": 1000}` line."}}});
+        let Value::Object(schema) = schema else { unreachable!() };
+        let tools = ListToolsResult::with_all_items(vec![Tool::new("codemode", self.description(), schema)]);
+        // Protocol 2026-07-28 requires cache hints on list results; earlier versions must omit them.
+        // Versions are dates, so string order is release order.
+        let needs_hints = context.protocol_version().is_some_and(|v| v.to_string().as_str() >= "2026-07-28");
+        Ok(if needs_hints { tools.with_ttl_ms(0).with_cache_scope(CacheScope::Public) } else { tools })
+    }
+
+    async fn on_roots_list_changed(&self, _: NotificationContext<RoleServer>) {
+        *self.workspace.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
+        if request.name != "codemode" {
+            return Err(ErrorData::invalid_params(format!("Unknown tool {}", request.name), None));
+        }
+        let Some(code) = request.arguments.as_ref().and_then(|a| a.get("code")).and_then(Value::as_str) else {
+            return Ok(CallToolResult::error(vec![ContentBlock::text("codemode needs a `code` string")]).into());
+        };
+        Ok(self.run(code, context).await.into())
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Optional config path (positional arg or CODEMODE_MCP_CONFIG): `.mcp.json` or Antigravity
+    // `mcp_config.json` shape (`{ "mcpServers": { name: { command, args, env, cwd } | { url | serverUrl, headers } } }`).
+    let config_path = if std::env::var_os("CODEMODE_MCP_NESTED").is_some() {
+        None
+    } else {
+        std::env::args().nth(1).or_else(|| std::env::var("CODEMODE_MCP_CONFIG").ok().filter(|s| !s.is_empty()))
+    };
+    let config = match config_path {
+        Some(path) => {
+            let mut config = serde_json::from_str(&std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?)?;
+            expand_env(&mut config).map_err(|e| format!("{path}: {e}"))?;
+            config
+        }
+        None => json!({}),
+    };
+    tokio::task::spawn_blocking(tools::sweep_temp);
+    let server = Server { registry: watch::Sender::new(Arc::new(Registry::new(&config))), workspace: Default::default(), store: Default::default() };
+    let result = async { server.serve(rmcp::transport::stdio()).await?.waiting().await.map_err(Box::from) }.await;
+    tools::remove_temp();
+    result.map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sandbox::Outcome;
+
+    async fn run(code: &str, timeout_ms: Option<u64>) -> Outcome {
+        let registry = Arc::new(Registry::new(&json!({})));
+        let script = Script { code: code.into(), started: Instant::now(), timeout: timeout_ms.map(Duration::from_millis), registry, cwd: None, store: HashMap::new() };
+        sandbox::run(script, std::future::pending()).await
+    }
+
+    #[test]
+    fn options_line_is_stripped_but_keeps_line_numbers() {
+        let (code, options) = parse_source("// @options: {\"timeout_ms\": 5}\nthrow 1").unwrap();
+        assert_eq!((code, options.timeout), ("\nthrow 1", Some(Duration::from_millis(5))));
+        assert!(parse_source("// @options: {\"foo\": 1}\nx").unwrap_err().contains("got `foo`"));
+        assert!(parse_source("// @options: {\"timeout_ms\": 0}\nx").is_err());
+        assert!(parse_source("// @options: {}").is_err());
+        assert!(parse_source("```js\nreturn 1\n```").unwrap_err().contains("markdown"));
+    }
+
+    #[tokio::test]
+    async fn truncation_splits_on_char_boundaries_and_keeps_images() {
+        let image = || Item::Image { data: "x".into(), mime: "image/png".into() };
+        let items = truncate(vec![Item::Text("é".repeat(99)), image(), Item::Text("😀".repeat(9))], 5).await;
+        assert!(matches!(&items[..], [Item::Text(t), Item::Image { .. }] if t.contains("tokens truncated")));
+    }
+
+    #[tokio::test]
+    async fn stalled_and_busy_scripts_end() {
+        let stalled = run("await new Promise(() => {})", None).await;
+        assert!(stalled.result.err().unwrap().contains("can never settle"));
+        let busy = run("while (true) {}", Some(100)).await;
+        assert!(busy.result.err().unwrap().contains("timed out after 100 ms"));
+        // Output lives outside the VM's memory limit, so with no timeout this loop would take the host's memory.
+        let printing = run(r#"while (true) console.log("x".repeat(1e6))"#, None).await;
+        assert!(printing.result.err().unwrap().contains("output passed 64 MiB"));
+    }
+
+    #[tokio::test]
+    async fn running_out_of_memory_while_calls_settle_is_reported_as_memory() {
+        // The caught array stays alive in the async frame, so settling the calls throws null.
+        let code = r#"try { const a = []; while (true) a.push("x".repeat(1e6) + a.length); } catch {}
+            await Promise.all(Array.from({ length: 200 }, () => tools.bash({ command: "true" })))"#;
+        assert!(run(code, None).await.result.err().unwrap().contains("ran out of memory"));
+        // Here memory runs out inside promise jobs, which used to read as a stall.
+        let chain = run("let p = Promise.resolve(0); for (let i = 0; i < 1e6; i++) p = p.then((x) => x + 1); return await p", None).await;
+        assert!(chain.result.err().unwrap().contains("out of memory"));
+    }
+
+    #[tokio::test]
+    async fn store_reports_the_last_write_per_key_and_the_keys_loaded_from_the_snapshot() {
+        let outcome = run(r#"store("a", 1); store("b", 2); store("b", undefined); load("a"); load("c"); return "x""#, None).await;
+        let finished = outcome.result.unwrap();
+        assert_eq!(finished.value.as_deref(), Some("\"x\""));
+        assert_eq!(finished.writes, [("a".into(), Some("1".into())), ("b".into(), None)]);
+        assert_eq!(finished.reads, ["c"]);
+    }
+
+    #[test]
+    fn concurrent_store_writes_cannot_lose_updates_or_pass_the_limit() {
+        let server = Server { registry: watch::Sender::new(Arc::new(Registry::new(&json!({})))), workspace: Default::default(), store: Default::default() };
+        let snapshot = HashMap::new();
+        let finished = |reads: &[&str], key: &str, json: &str| Finished {
+            value: None,
+            writes: vec![(key.into(), Some(json.into()))],
+            reads: reads.iter().map(|key| key.to_string()).collect(),
+        };
+        // Two scripts load n from the same snapshot and store n + 1: the second would lose the first's update.
+        assert!(server.commit(&snapshot, finished(&["n"], "n", "1")).is_ok());
+        assert!(server.commit(&snapshot, finished(&["n"], "n", "1")).unwrap_err().contains("changed store key \"n\""));
+        // Each fits the limit against its snapshot, but not together.
+        let half = format!("\"{}\"", "x".repeat(600_000));
+        assert!(server.commit(&snapshot, finished(&[], "a", &half)).is_ok());
+        assert!(server.commit(&snapshot, finished(&[], "b", &half)).unwrap_err().contains("store is full"));
+    }
+
+    #[tokio::test]
+    async fn reads_of_endless_files_and_misspelled_tools_fail_clearly() {
+        let code = r#"return [
+            await tools.read({ path: "/dev/zero" }).catch((e) => e.message),
+            await (async () => tools.raed({ path: "x" }))().catch((e) => e.message),
+        ]"#;
+        let value = run(code, Some(5000)).await.result.unwrap().value.unwrap();
+        assert!(value.contains("/dev/zero is not a regular file") && value.contains(r#"Unknown tool \"raed\""#), "{value}");
+    }
+
+    #[tokio::test]
+    async fn bash_spill_files_stop_at_their_limit() {
+        let code = r#"const r = await tools.bash({ command: "head -c 300000000 /dev/zero" }); return [r.output.slice(524288, 524400), r.full_output_path]"#;
+        let value = run(code, None).await.result.unwrap().value.unwrap();
+        let [note, path]: [String; 2] = serde_json::from_str(&value).unwrap();
+        assert!(note.contains("stops at 256 MiB"), "{note}");
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 256 * 1024 * 1024);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn replies_too_deep_for_rmcp_are_found_by_their_id() {
+        let deep = |depth: usize| format!(r#"{{"jsonrpc":"2.0","result":{}"x"{},"id":7}}"#, "[".repeat(depth), "]".repeat(depth));
+        assert_eq!(tools::too_deep_reply_id(deep(127).as_bytes()), Some(7));
+        assert_eq!(tools::too_deep_reply_id(deep(126).as_bytes()), None);
+        // Brackets inside strings do not count.
+        let quoted = format!(r#"{{"id":3,"result":"{}"}}"#, "[".repeat(200));
+        assert_eq!(tools::too_deep_reply_id(quoted.as_bytes()), None);
+    }
+
+    #[tokio::test]
+    async fn bash_rejects_bad_timeouts_and_returns_despite_background_jobs() {
+        let code = r#"return [
+            await tools.bash({ command: "echo hi", timeout: 1e20 }).catch((e) => e.message),
+            (await tools.bash({ command: "sleep 2 & echo started" })).output,
+        ]"#;
+        let outcome = run(code, Some(1500)).await;
+        assert_eq!(outcome.result.unwrap().value.as_deref(), Some(r#"["timeout must be a positive number of seconds","started\n"]"#));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn calls_run_concurrently_and_unfinished_ones_are_cancelled() {
+        let started = Instant::now();
+        let outcome = run(r#"await Promise.all([1, 2, 3, 4].map(() => tools.bash({ command: "sleep 0.3" })))"#, None).await;
+        assert!(outcome.result.is_ok() && started.elapsed() < Duration::from_millis(900));
+        let outcome = run(r#"tools.bash({ command: "sleep 5" }); return 1"#, None).await;
+        assert_eq!(outcome.calls.iter().map(|c| c.status).collect::<Vec<_>>(), [Status::Cancelled]);
+        // The call finishes during the busy loop, but the script fails before settling it: it still ran.
+        let outcome = run(r#"tools.bash({ command: "true" }); const t = Date.now(); while (Date.now() - t < 500) {} throw 1"#, None).await;
+        assert_eq!(outcome.calls.iter().map(|c| c.status).collect::<Vec<_>>(), [Status::Ok]);
+    }
+
+    #[tokio::test]
+    async fn failed_servers_are_waited_for_once_then_retry_in_the_background() {
+        let registry = Registry::new(&json!({"mcpServers": {"gone": {"command": "/nonexistent/codemode-test-server"}}}));
+        let (connecting, due) = registry.start_due().expect("a never-tried server is due");
+        assert!(connecting.has_awaited_connects(), "scripts wait for a first connect");
+        assert!(connecting.start_due().is_none(), "a server already connecting is not started twice");
+        let failed = connecting.with(due.into_iter().next().unwrap().open().await);
+        assert!(failed.namespaces_json.contains("Failed to connect"));
+        assert!(!failed.has_awaited_connects() && failed.start_due().is_none(), "a failed server waits before retrying");
+
+        let sse = Registry::new(&json!({"mcpServers": {"old": {"type": "sse", "url": "http://127.0.0.1:9/sse"}}}));
+        let (_, due) = sse.start_due().unwrap();
+        let rejected = sse.with(due.into_iter().next().unwrap().open().await);
+        assert!(rejected.namespaces_json.contains("SSE servers are not supported"));
+    }
+
+    #[tokio::test]
+    async fn a_hung_server_cannot_hold_a_script_past_its_timeout() {
+        let config = json!({"mcpServers": {"hung": {"command": "sleep", "args": ["60"]}}});
+        let server = Server { registry: watch::Sender::new(Arc::new(Registry::new(&config))), workspace: Default::default(), store: Default::default() };
+        let started = Instant::now();
+        let registry = server.connect_servers(Some(Duration::from_millis(200))).await;
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(registry.namespaces_json.contains("Connecting"));
+    }
+
+    #[test]
+    fn config_strings_expand_env_vars_like_claude_code() {
+        let mut config = json!({"env": {"A": "${HOME}/x", "B": "${CODEMODE_TEST_UNSET:-fallback}", "C": ["${CODEMODE_TEST_UNSET:-}"]}});
+        expand_env(&mut config).unwrap();
+        assert_eq!(config, json!({"env": {"A": format!("{}/x", std::env::var("HOME").unwrap()), "B": "fallback", "C": [""]}}));
+        assert!(expand_env(&mut json!("${CODEMODE_TEST_UNSET}")).unwrap_err().contains("CODEMODE_TEST_UNSET"));
+    }
+
+    #[tokio::test]
+    async fn antigravity_mcp_config_fields_and_self_guard_are_respected() {
+        let config = json!({"mcpServers": {
+            "off": {"command": "sleep", "args": ["60"], "disabled": true},
+            "self_bin": {"command": "/Users/test/.cargo/bin/codemode-mcp"},
+            "self_wrapper": {"command": "sh", "args": ["/tmp/scripts/codemode-mcp.sh"]},
+            "legacy": {"sseUrl": "http://127.0.0.1:9/sse"},
+            "remote": {"serverUrl": "http://127.0.0.1:9/mcp"},
+        }});
+        let registry = Registry::new(&config);
+        assert_eq!(registry.server_names(), ["legacy", "remote"]);
+        let (connecting, due) = registry.start_due().unwrap();
+        let mut after = connecting;
+        for conn in due {
+            after = after.with(conn.open().await);
+        }
+        assert!(after.namespaces_json.contains("SSE servers are not supported"));
+        assert!(!after.namespaces_json.contains("needs a command or a url"));
+
+        let filtered = json!({"enabledTools": ["a", "b"], "disabledTools": ["b"]});
+        assert!(tools::tool_allowed(&filtered, "a"));
+        assert!(!tools::tool_allowed(&filtered, "b"));
+        assert!(!tools::tool_allowed(&filtered, "c"));
+
+        assert_eq!(tools::file_uri_to_path("file:///tmp/my%20repo"), Some(PathBuf::from("/tmp/my repo")));
+        assert_eq!(tools::file_uri_to_path("file://localhost/tmp/a"), Some(PathBuf::from("/tmp/a")));
+        assert_eq!(tools::file_uri_to_path("https://example.com/a"), None);
+    }
+
+    #[test]
+    fn failure_summary_counts_repeated_calls() {
+        let call = |name: &str, status| sandbox::Call::new(name, status);
+        let calls = [call("bash", Status::Ok), call("bash", Status::Cancelled), call("read", Status::Error), call("bash", Status::Cancelled)];
+        assert!(summarize_calls(&calls).contains("bash (ok), bash (cancelled) ×2, read (error)\nCancelled calls were still running"));
+    }
+}

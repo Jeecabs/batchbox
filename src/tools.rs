@@ -1,0 +1,683 @@
+//! Tools a script can call: the built-ins (bash, read, write, edit) and every tool of the
+//! downstream MCP servers in the config, named `mcp__<server>__<tool>` like Claude Code names them.
+
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::process::Stdio;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
+
+use rmcp::model::CallToolRequestParams;
+use rmcp::service::RunningService;
+use rmcp::transport::StreamableHttpClientTransport;
+use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rmcp::{RoleClient, ServiceExt};
+use serde_json::{Map, Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, ReadBuf};
+
+type Client = Arc<RunningService<RoleClient, ()>>;
+
+enum Target {
+    Bash,
+    Read,
+    Write,
+    Edit,
+    Mcp(Client, String),
+}
+
+struct Tool {
+    name: String,
+    description: String,
+    schema: Value,
+    returns: &'static str,
+    namespace: Option<String>,
+    target: Target,
+}
+
+pub struct Registry {
+    tools: Vec<Tool>,
+    connections: Vec<Connection>,
+    /// What the prelude receives, built once per connection instead of once per script.
+    pub tools_json: String,
+    pub namespaces_json: String,
+}
+
+const MCP_RETURNS: &str = "the MCP CallToolResult { content, structuredContent?, isError? }";
+
+fn builtin(name: &str, description: &str, returns: &'static str, target: Target, schema: Value) -> Tool {
+    Tool { name: name.into(), description: description.into(), schema, returns, namespace: None, target }
+}
+
+fn builtins() -> Vec<Tool> {
+    vec![
+        builtin(
+            "bash",
+            "Run a bash command in the working directory, stderr merged into stdout. A non-zero exit resolves; a timeout rejects.",
+            "{ output, truncated, full_output_path?, exit_code, wall_time_seconds }",
+            Target::Bash,
+            json!({"type": "object", "required": ["command"], "properties": {
+                "command": {"type": "string"},
+                "timeout": {"type": "number", "description": "Seconds before the command is killed"}}}),
+        ),
+        builtin(
+            "read",
+            "Read a UTF-8 file.",
+            "the file text",
+            Target::Read,
+            json!({"type": "object", "required": ["path"], "properties": {
+                "path": {"type": "string"},
+                "offset": {"type": "integer", "description": "1-based line to start at"},
+                "limit": {"type": "integer", "description": "Number of lines"}}}),
+        ),
+        builtin(
+            "write",
+            "Write a file, creating parent directories.",
+            "a confirmation string",
+            Target::Write,
+            json!({"type": "object", "required": ["path", "content"], "properties": {
+                "path": {"type": "string"}, "content": {"type": "string"}}}),
+        ),
+        builtin(
+            "edit",
+            "Replace old_string with new_string in a file. old_string must match exactly once unless replace_all is set.",
+            "a confirmation string",
+            Target::Edit,
+            json!({"type": "object", "required": ["path", "old_string", "new_string"], "properties": {
+                "path": {"type": "string"}, "old_string": {"type": "string"}, "new_string": {"type": "string"},
+                "replace_all": {"type": "boolean"}}}),
+        ),
+    ]
+}
+
+/// A failed server is retried by the first script after this long.
+const RETRY_AFTER: Duration = Duration::from_secs(30);
+
+/// One downstream server from the config, and where it is in connecting.
+#[derive(Clone)]
+pub struct Connection {
+    name: String,
+    config: Value,
+    link: Link,
+}
+
+/// Where a server is in connecting. Each script calls `Registry::start_due()`, which moves due
+/// servers to `Connecting`; the finished `open()` comes back as `Connected` or `Failed`.
+#[derive(Clone)]
+enum Link {
+    /// Not tried yet. Due on the first script, which waits for it.
+    New,
+    /// Connected. Due again once its transport closes (the server exited); that reconnect is awaited.
+    Connected(Client, Vec<rmcp::model::Tool>),
+    /// Due RETRY_AFTER after `at`. Retries are not awaited, so a hung server cannot stall every script.
+    Failed { error: String, at: Instant },
+    /// An `open()` is running. Scripts wait for it only when `awaited`.
+    Connecting { awaited: bool, last_error: Option<String> },
+}
+
+impl Link {
+    /// What `describeNamespace()` shows for a server whose tools are missing.
+    fn status(&self) -> String {
+        match self {
+            Link::New => "Not connected yet".into(),
+            Link::Connected(..) => "Connected".into(),
+            Link::Failed { error, .. } => format!("Failed to connect: {error}"),
+            Link::Connecting { last_error: None, .. } => "Connecting".into(),
+            Link::Connecting { last_error: Some(error), .. } => format!("Reconnecting; the last attempt failed: {error}"),
+        }
+    }
+}
+
+impl Connection {
+    /// Connect, giving up after 30 seconds. The result replaces this server via `Registry::with()`.
+    pub async fn open(self) -> Connection {
+        let Connection { name, config, .. } = self;
+        let connected = tokio::time::timeout(Duration::from_secs(30), connect(&config)).await;
+        let link = match connected.unwrap_or_else(|_| Err("timed out after 30 seconds".into())) {
+            Ok((client, tools)) => Link::Connected(client, tools),
+            Err(error) => {
+                eprintln!("codemode: {name}: {error}");
+                Link::Failed { error, at: Instant::now() }
+            }
+        };
+        Connection { name, config, link }
+    }
+
+    fn is_due(&self) -> bool {
+        match &self.link {
+            Link::New => true,
+            Link::Connected(client, _) => client.is_transport_closed(),
+            Link::Failed { at, .. } => at.elapsed() >= RETRY_AFTER,
+            Link::Connecting { .. } => false,
+        }
+    }
+
+    fn is_awaited(&self) -> bool {
+        matches!(self.link, Link::Connecting { awaited: true, .. })
+    }
+
+    /// This server marked as connecting, for a due one.
+    fn connecting(&self) -> Connection {
+        let (awaited, last_error) = match &self.link {
+            Link::Failed { error, .. } => (false, Some(error.clone())),
+            _ => (true, None),
+        };
+        Connection { link: Link::Connecting { awaited, last_error }, ..self.clone() }
+    }
+}
+
+impl Registry {
+    /// The built-ins plus every enabled server in `config.mcpServers` (supporting both Claude Code's
+    /// `.mcp.json` and Antigravity's `mcp_config.json`), not yet connected: `start_due()` connects
+    /// them, so startup does not wait on servers. Disabled entries and self-references are skipped.
+    pub fn new(config: &Value) -> Registry {
+        let servers = config.get("mcpServers").and_then(Value::as_object).cloned().unwrap_or_default();
+        let connections = servers
+            .into_iter()
+            .filter(|(_, config)| config.get("disabled").and_then(Value::as_bool) != Some(true) && !is_self_server(config))
+            .map(|(name, config)| Connection { name, config, link: Link::New })
+            .collect();
+        Registry::build(connections)
+    }
+
+    /// Names of all configured downstream servers.
+    pub fn server_names(&self) -> Vec<&str> {
+        self.connections.iter().map(|c| c.name.as_str()).collect()
+    }
+
+    /// Marks every due server as connecting: the registry to publish and the connections to
+    /// `open()`, each to be put back with `with()`. `None` when no server is due.
+    #[must_use]
+    pub fn start_due(&self) -> Option<(Registry, Vec<Connection>)> {
+        let due: Vec<Connection> = self.connections.iter().filter(|c| c.is_due()).cloned().collect();
+        if due.is_empty() {
+            return None;
+        }
+        let connections = self.connections.iter().map(|c| if c.is_due() { c.connecting() } else { c.clone() });
+        Some((Registry::build(connections.collect()), due))
+    }
+
+    /// A new registry with `connection` in place of the server of the same name; `self` is unchanged.
+    #[must_use]
+    pub fn with(&self, connection: Connection) -> Registry {
+        Registry::build(self.connections.iter().map(|c| if c.name == connection.name { connection.clone() } else { c.clone() }).collect())
+    }
+
+    /// A connect that scripts wait for is running.
+    pub fn has_awaited_connects(&self) -> bool {
+        self.connections.iter().any(Connection::is_awaited)
+    }
+
+    /// The servers scripts are waiting on, for the error when the wait uses up a script's timeout.
+    pub fn awaited_servers(&self) -> Vec<&str> {
+        self.connections.iter().filter(|c| c.is_awaited()).map(|c| c.name.as_str()).collect()
+    }
+
+    fn build(connections: Vec<Connection>) -> Registry {
+        let mut tools = builtins();
+        let mut namespaces = vec![];
+        for Connection { name: server, config, link } in &connections {
+            let Link::Connected(client, remote) = link else {
+                namespaces.push(json!({"name": server, "description": link.status()}));
+                continue;
+            };
+            let instructions = client.peer_info().and_then(|info| info.instructions.clone());
+            namespaces.push(json!({"name": server, "instructions": instructions}));
+            for tool in remote.iter().filter(|tool| tool_allowed(config, &tool.name)) {
+                tools.push(Tool {
+                    name: format!("mcp__{server}__{}", tool.name),
+                    description: tool.description.as_deref().unwrap_or_default().into(),
+                    schema: Value::Object((*tool.input_schema).clone()),
+                    returns: MCP_RETURNS,
+                    namespace: Some(server.clone()),
+                    target: Target::Mcp(client.clone(), tool.name.to_string()),
+                });
+            }
+        }
+        let tools_json = tools
+            .iter()
+            .map(|t| json!({"name": t.name, "description": t.description, "schema": t.schema, "returns": t.returns, "namespace": t.namespace}))
+            .collect::<Vec<_>>();
+        Registry { tools_json: Value::Array(tools_json).to_string(), namespaces_json: Value::Array(namespaces).to_string(), tools, connections }
+    }
+
+    /// What the script's promise resolves to; `Err` rejects it with the message.
+    pub async fn call(&self, name: &str, args: Option<&str>, cwd: Option<&Path>) -> Result<Value, String> {
+        let tool = self.tools.iter().find(|t| t.name == name).ok_or_else(|| format!("Unknown tool \"{name}\""))?;
+        let args = match args.map(serde_json::from_str::<Value>) {
+            None => Map::new(),
+            Some(Ok(Value::Object(args))) => args,
+            Some(Ok(_)) => return Err(format!("{name}() takes one object argument")),
+            // Valid JSON from the script, so this is serde_json's limit of 128 levels of nesting.
+            Some(Err(e)) => return Err(format!("{name}() arguments could not be passed on: {e}")),
+        };
+        match &tool.target {
+            Target::Bash => bash(&args, cwd).await,
+            Target::Read => read(&args, cwd).await.map(Value::String),
+            Target::Write => write(&args, cwd).await.map(Value::String),
+            Target::Edit => edit(&args, cwd).await.map(Value::String),
+            Target::Mcp(client, remote) => {
+                let mut params = CallToolRequestParams::new(remote.clone());
+                params.arguments = Some(args);
+                let result = client.call_tool(params).await.map_err(|e| e.to_string())?;
+                serde_json::to_value(result).map_err(|e| e.to_string())
+            }
+        }
+    }
+}
+
+/// Whether a downstream server entry points back to `codemode-mcp` itself, so passing a client's
+/// own `mcp_config.json` (which contains codemode) cannot recurse into itself.
+fn is_self_server(server: &Value) -> bool {
+    if server.get("url").or_else(|| server.get("serverUrl")).is_some() {
+        return false;
+    }
+    let Some(command) = server.get("command").and_then(Value::as_str) else { return false };
+    fn basename(p: &str) -> Option<&str> {
+        std::path::Path::new(p).file_name().and_then(|n| n.to_str())
+    }
+    if basename(command) == Some("codemode-mcp") {
+        return true;
+    }
+    if let (Ok(cmd_path), Ok(self_path)) = (std::fs::canonicalize(command), std::env::current_exe().and_then(std::fs::canonicalize))
+        && cmd_path == self_path
+    {
+        return true;
+    }
+    server
+        .get("args")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .any(|arg| matches!(basename(arg), Some("codemode-mcp" | "codemode-mcp.sh")))
+}
+
+/// Apply Antigravity's `enabledTools` allowlist and `disabledTools` denylist when present.
+pub(crate) fn tool_allowed(server: &Value, tool_name: &str) -> bool {
+    let list = |key: &str| -> Vec<&str> {
+        server.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect()
+    };
+    let enabled = list("enabledTools");
+    if !enabled.is_empty() && !enabled.contains(&tool_name) {
+        return false;
+    }
+    !list("disabledTools").contains(&tool_name)
+}
+
+async fn connect(server: &Value) -> Result<(Client, Vec<rmcp::model::Tool>), String> {
+    let strings = |key: &str| -> Vec<(String, String)> {
+        let map = server.get(key).and_then(Value::as_object);
+        map.into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect()
+    };
+    // The MCP spec replaced the SSE transport with streamable HTTP, and rmcp has no SSE client. Without
+    // this check an SSE server would get streamable HTTP requests and fail with a confusing handshake error.
+    if server.get("type").and_then(Value::as_str) == Some("sse") || server.get("sseUrl").is_some() {
+        return Err("SSE servers are not supported. Most also serve streamable HTTP: use \"type\": \"http\" with that URL, often ending in /mcp".into());
+    }
+    let client = if let Some(url) = server.get("url").or_else(|| server.get("serverUrl")).and_then(Value::as_str) {
+        let headers = strings("headers")
+            .into_iter()
+            .map(|(k, v)| Ok((k.parse().map_err(|_| format!("bad header {k}"))?, v.parse().map_err(|_| format!("bad header value for {k}"))?)))
+            .collect::<Result<_, String>>()?;
+        let config = StreamableHttpClientTransportConfig::with_uri(url).custom_headers(headers);
+        ().serve(StreamableHttpClientTransport::from_config(config)).await.map_err(|e| e.to_string())?
+    } else {
+        let command = server.get("command").and_then(Value::as_str).ok_or("needs a command or a url")?;
+        let mut cmd = tokio::process::Command::new(command);
+        cmd.args(server.get("args").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str));
+        if let Some(cwd) = server.get("cwd").and_then(Value::as_str) {
+            cmd.current_dir(cwd);
+        }
+        cmd.envs(strings("env"))
+            .env("CODEMODE_MCP_NESTED", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+        let (stdin, stdout) = (child.stdin.take().ok_or("no stdin")?, child.stdout.take().ok_or("no stdout")?);
+        let (read, write) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(relay(stdout, write));
+        ().serve((Relayed { read, _child: child }, stdin)).await.map_err(|e| e.to_string())?
+    };
+    let tools = client.list_all_tools().await.map_err(|e| e.to_string())?;
+    Ok((Arc::new(client), tools))
+}
+
+/// A server's stdout as rmcp reads it, through `relay`. It owns the process, so dropping the client
+/// kills the server, as rmcp's own child process transport does.
+struct Relayed {
+    read: tokio::io::DuplexStream,
+    _child: tokio::process::Child,
+}
+
+impl tokio::io::AsyncRead for Relayed {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.read).poll_read(cx, buf)
+    }
+}
+
+/// rmcp drops a reply it cannot parse, and serde_json stops at 128 levels of nesting, so a tool
+/// result nested deeper would leave its call waiting forever. Between a stdio server and rmcp, this
+/// turns such a reply into an error for the same request.
+async fn relay(stdout: tokio::process::ChildStdout, mut to_rmcp: tokio::io::DuplexStream) {
+    let mut stdout = tokio::io::BufReader::new(stdout);
+    let mut line = vec![];
+    while stdout.read_until(b'\n', &mut line).await.is_ok_and(|n| n > 0) {
+        if let Some(id) = too_deep_reply_id(&line) {
+            let message = "The server's reply is nested more than 127 levels deep, past what the MCP client can parse";
+            line = format!("{}\n", json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32603, "message": message}})).into_bytes();
+        }
+        if to_rmcp.write_all(&line).await.is_err() {
+            return;
+        }
+        line.clear();
+    }
+}
+
+/// The request id of a JSON-RPC line nested deeper than serde_json parses, found with a byte scan
+/// since serde_json cannot read it. rmcp sends numeric ids, so only a number is taken.
+pub fn too_deep_reply_id(line: &[u8]) -> Option<u64> {
+    let number = |rest: &[u8]| {
+        let rest = rest.trim_ascii_start().strip_prefix(b":")?.trim_ascii_start();
+        std::str::from_utf8(&rest[..rest.iter().take_while(|b| b.is_ascii_digit()).count()]).ok()?.parse().ok()
+    };
+    let (mut depth, mut deepest, mut in_string, mut escaped, mut id) = (0usize, 0, false, false, None);
+    for (i, &byte) in line.iter().enumerate() {
+        if in_string {
+            match byte {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match byte {
+            b'{' | b'[' => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            b'"' => {
+                in_string = true;
+                if depth == 1 && id.is_none() {
+                    id = line[i..].strip_prefix(b"\"id\"").and_then(number);
+                }
+            }
+            _ => {}
+        }
+    }
+    id.filter(|_| deepest >= 128)
+}
+
+fn str_arg<'a>(args: &'a Map<String, Value>, key: &str) -> Result<&'a str, String> {
+    args.get(key).and_then(Value::as_str).ok_or_else(|| format!("missing string argument \"{key}\""))
+}
+
+/// Unique temp file path for spilled output, in a directory only this user can read.
+pub fn temp_path(prefix: &str) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let dir = temp_dir(std::process::id());
+    match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+        // On a shared /tmp another user can create the path first, so reuse only our own private directory.
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let meta = std::fs::symlink_metadata(&dir)?;
+            // SAFETY: geteuid has no preconditions.
+            if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 {
+                return Err(std::io::Error::other(format!("{} is not a private directory of this user", dir.display())));
+            }
+        }
+        result => result?,
+    }
+    Ok(dir.join(format!("{prefix}-{nanos:x}.txt")))
+}
+
+/// A process's directory for spilled output. The model may read those files later in the session,
+/// so they are removed only when the process exits (`remove_temp`) or is found dead (`sweep_temp`).
+fn temp_dir(pid: u32) -> PathBuf {
+    std::env::temp_dir().join(format!("codemode-{pid}"))
+}
+
+pub fn remove_temp() {
+    let _ = std::fs::remove_dir_all(temp_dir(std::process::id()));
+}
+
+/// Remove the spill directories of processes that died without cleaning up.
+pub fn sweep_temp() {
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(|n| n.strip_prefix("codemode-")).and_then(|p| p.parse::<u32>().ok()) else { continue };
+        let Ok(raw) = libc::pid_t::try_from(pid) else { continue };
+        // SAFETY: signal 0 sends nothing; it only checks that the process exists.
+        let alive = unsafe { libc::kill(raw, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+        if !alive {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Output kept in memory; past it, the first and last half are kept and the rest spills to a file.
+const BASH_OUTPUT_LIMIT: usize = 1024 * 1024;
+
+/// The spill file stops here, so a command that never stops printing (`yes`) cannot fill the disk.
+const SPILL_LIMIT: usize = 256 * 1024 * 1024;
+
+/// Collected bash output: all of it while small, then its head and tail plus a spill file.
+#[derive(Default)]
+struct Output {
+    kept: Vec<u8>,
+    head: Vec<u8>,
+    spill: Option<(PathBuf, tokio::fs::File)>,
+    spilled: usize,
+}
+
+impl Output {
+    async fn push(&mut self, chunk: &[u8]) -> std::io::Result<()> {
+        let half = BASH_OUTPUT_LIMIT / 2;
+        self.kept.extend_from_slice(chunk);
+        match &mut self.spill {
+            Some((_, file)) => {
+                let room = SPILL_LIMIT.saturating_sub(self.spilled).min(chunk.len());
+                file.write_all(&chunk[..room]).await?;
+                self.spilled += room;
+            }
+            None if self.kept.len() > BASH_OUTPUT_LIMIT => {
+                let path = temp_path("codemode-bash")?;
+                let mut file = tokio::fs::File::create(&path).await?;
+                file.write_all(&self.kept).await?;
+                self.spilled = self.kept.len();
+                self.head = self.kept[..half].to_vec();
+                self.spill = Some((path, file));
+            }
+            None => return Ok(()),
+        }
+        if self.kept.len() > BASH_OUTPUT_LIMIT {
+            self.kept.drain(..self.kept.len() - half);
+        }
+        Ok(())
+    }
+
+    /// The output text, and the spill file when it was truncated.
+    async fn finish(self) -> std::io::Result<(String, Option<PathBuf>)> {
+        let Some((path, mut file)) = self.spill else { return Ok((String::from_utf8_lossy(&self.kept).into_owned(), None)) };
+        // Flush so the script can read the whole file as soon as the call resolves.
+        file.flush().await?;
+        let tail = &self.kept[self.kept.len().saturating_sub(BASH_OUTPUT_LIMIT / 2)..];
+        // Cut on character boundaries: drop a partial character at the end of the head and the start of the tail.
+        let head = match std::str::from_utf8(&self.head) {
+            Err(e) if e.error_len().is_none() => &self.head[..e.valid_up_to()],
+            _ => &self.head[..],
+        };
+        let tail = &tail[tail.iter().take(4).position(|b| b & 0xC0 != 0x80).unwrap_or(0)..];
+        let note = if self.spilled >= SPILL_LIMIT { "output truncated; the full output file stops at 256 MiB" } else { "output truncated" };
+        let text = format!("{}\n[... {note} ...]\n{}", String::from_utf8_lossy(head), String::from_utf8_lossy(tail));
+        Ok((text, Some(path)))
+    }
+}
+
+/// Convert a `file://` MCP root URI into a local path, decoding percent-escaped UTF-8 bytes.
+pub fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
+    let rest = uri.strip_prefix("file://")?;
+    let encoded = rest.strip_prefix("localhost").filter(|s| s.starts_with('/')).unwrap_or(rest);
+    if !encoded.starts_with('/') {
+        return None;
+    }
+    let bytes = encoded.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = ((bytes[i + 1] as char).to_digit(16), (bytes[i + 2] as char).to_digit(16))
+        {
+            out.push((hi as u8) << 4 | lo as u8);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).ok().map(PathBuf::from)
+}
+
+fn resolve_path(cwd: Option<&Path>, path: &str) -> PathBuf {
+    let p = Path::new(path);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else if let Some(dir) = cwd {
+        dir.join(p)
+    } else {
+        p.to_path_buf()
+    }
+}
+
+async fn bash(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<Value, String> {
+    let command = str_arg(args, "command")?;
+    let timeout = match args.get("timeout") {
+        None | Some(Value::Null) => None,
+        Some(t) => Some(
+            t.as_f64()
+                .and_then(|t| Duration::try_from_secs_f64(t).ok())
+                .filter(|t| !t.is_zero())
+                .ok_or("timeout must be a positive number of seconds")?,
+        ),
+    };
+    let started = Instant::now();
+    let mut cmd = tokio::process::Command::new("bash");
+    cmd.arg("-c").arg(format!("exec 2>&1; {command}")).stdin(Stdio::null()).stdout(Stdio::piped()).process_group(0);
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("failed to start bash: {e}"))?;
+    let mut group = KillGroup(child.id());
+    let mut stdout = child.stdout.take().ok_or("no stdout")?;
+    let run = async {
+        let mut output = Output::default();
+        let mut buf = vec![0u8; 64 * 1024];
+        let status = loop {
+            tokio::select! {
+                read = stdout.read(&mut buf) => match read.map_err(|e| e.to_string())? {
+                    0 => break child.wait().await,
+                    n => output.push(&buf[..n]).await.map_err(|e| e.to_string())?,
+                },
+                status = child.wait() => {
+                    // Background jobs can keep stdout open after bash exits, so take only what is
+                    // already in the pipe instead of waiting for EOF.
+                    let drain = tokio::time::Instant::now() + Duration::from_millis(100);
+                    while let Ok(Ok(n @ 1..)) = tokio::time::timeout_at(drain, stdout.read(&mut buf)).await {
+                        output.push(&buf[..n]).await.map_err(|e| e.to_string())?;
+                    }
+                    break status;
+                }
+            }
+        }
+        .map_err(|e| e.to_string())?;
+        // Finished on its own: background jobs it started keep running, like in a shell.
+        group.0 = None;
+        let (output, spill) = output.finish().await.map_err(|e| e.to_string())?;
+        Ok::<_, String>(json!({
+            "output": output,
+            "truncated": spill.is_some(),
+            "full_output_path": spill,
+            "exit_code": status.code(),
+            "wall_time_seconds": started.elapsed().as_secs_f64(),
+        }))
+    };
+    match timeout {
+        Some(t) => tokio::time::timeout(t, run).await.map_err(|_| format!("Command timed out after {} seconds", t.as_secs_f64()))?,
+        None => run.await,
+    }
+}
+
+/// Kills the command's whole process group when a cancelled or timed-out call drops it.
+struct KillGroup(Option<u32>);
+
+impl Drop for KillGroup {
+    fn drop(&mut self) {
+        if let Some(pgid) = self.0.and_then(|pid| libc::pid_t::try_from(pid).ok()) {
+            // SAFETY: killpg only sends a signal; the group is the one bash leads.
+            unsafe { libc::killpg(pgid, libc::SIGKILL) };
+        }
+    }
+}
+
+/// A UTF-8 file's text, for `read` and `edit`. Regular files only: a device like /dev/zero never
+/// ends and a FIFO can block forever, and a started read cannot be cancelled, so either would hold
+/// the server's memory or a thread past the script.
+async fn read_text(path: &str, cwd: Option<&Path>) -> Result<String, String> {
+    // Past this, a file would not fit in the script's heap anyway.
+    const READ_LIMIT: u64 = 64 * 1024 * 1024;
+    let resolved = resolve_path(cwd, path);
+    let meta = tokio::fs::metadata(&resolved).await.map_err(|e| format!("{path}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("{path} is not a regular file; use bash for directories, devices, and pipes"));
+    }
+    if meta.len() > READ_LIMIT {
+        return Err(format!("{path} is {} bytes, past the 64 MiB limit, so use bash (head, sed, grep) on large files", meta.len()));
+    }
+    tokio::fs::read_to_string(&resolved).await.map_err(|e| match e.kind() {
+        std::io::ErrorKind::InvalidData => format!("{path} is not UTF-8 text; use bash (base64, xxd) for binary files"),
+        _ => format!("{path}: {e}"),
+    })
+}
+
+async fn read(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<String, String> {
+    let path = str_arg(args, "path")?;
+    let text = read_text(path, cwd).await?;
+    let lines = |key| args.get(key).and_then(Value::as_u64).map(|n| usize::try_from(n).unwrap_or(usize::MAX));
+    let (offset, limit) = (lines("offset").unwrap_or(1).max(1), lines("limit"));
+    if offset == 1 && limit.is_none() {
+        return Ok(text);
+    }
+    Ok(text.split_inclusive('\n').skip(offset - 1).take(limit.unwrap_or(usize::MAX)).collect())
+}
+
+async fn write(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<String, String> {
+    let (path, content) = (str_arg(args, "path")?, str_arg(args, "content")?);
+    let resolved = resolve_path(cwd, path);
+    if let Some(parent) = resolved.parent().filter(|p| !p.as_os_str().is_empty()) {
+        tokio::fs::create_dir_all(parent).await.map_err(|e| format!("{path}: {e}"))?;
+    }
+    tokio::fs::write(&resolved, content).await.map_err(|e| format!("{path}: {e}"))?;
+    Ok(format!("Wrote {} bytes to {path}", content.len()))
+}
+
+async fn edit(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<String, String> {
+    let (path, old, new) = (str_arg(args, "path")?, str_arg(args, "old_string")?, str_arg(args, "new_string")?);
+    let replace_all = args.get("replace_all").and_then(Value::as_bool).unwrap_or(false);
+    if old.is_empty() {
+        return Err("old_string must not be empty".into());
+    }
+    let text = read_text(path, cwd).await?;
+    let count = text.matches(old).count();
+    match count {
+        0 => return Err(format!("old_string not found in {path}")),
+        n if n > 1 && !replace_all => return Err(format!("old_string matches {n} times in {path}; add context or set replace_all")),
+        _ => {}
+    }
+    tokio::fs::write(resolve_path(cwd, path), text.replace(old, new)).await.map_err(|e| format!("{path}: {e}"))?;
+    Ok(format!("Edited {path} ({count} replacement{})", if count == 1 { "" } else { "s" }))
+}

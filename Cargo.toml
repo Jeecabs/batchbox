@@ -1,0 +1,25 @@
+[package]
+name = "codemode-mcp"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+description = "MCP server that runs JavaScript scripts which call tools, for Claude Code and Antigravity"
+authors = ["Lachlan Jacobs"]
+license = "MIT"
+
+[dependencies]
+libc = "0.2.189"
+rmcp = { version = "3.5", default-features = false, features = ["server", "client", "transport-io", "transport-streamable-http-client-reqwest", "reqwest"] }
+rquickjs = "0.14"
+serde_json = "1.0.151"
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "process", "io-util", "io-std", "sync", "time", "fs"] }
+
+[lints.clippy]
+# Every unsafe block says why it is sound, so the next change to it can check that still holds.
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+# No panic = "abort": unwinding is what lets a panicking script thread fail one call instead of the server.
