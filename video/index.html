@@ -1,140 +1,146 @@
 <!doctype html>
-<html
-  lang="en"
-  data-composition-variables='[
-    {"id":"c-paper","type":"color","label":"Bone ink","default":"#EFECE4"},
-    {"id":"c-carbon","type":"color","label":"Matte carbon","default":"#0B0B0A"},
-    {"id":"c-volt","type":"color","label":"Signal volt (fills, rules and one hero metric)","default":"#D8FF00"}
-  ]'
->
+<html lang="en" data-composition-variables='[
+  {"id":"c-paper","type":"color","label":"Bone ink","default":"#EFECE4"},
+  {"id":"c-carbon","type":"color","label":"Matte carbon","default":"#0B0B0A"},
+  {"id":"c-volt","type":"color","label":"Signal volt","default":"#D8FF00"}
+]'>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1920, height=1080" />
     <title>batchbox</title>
     <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
     <style>
-      * {
-        margin: 0;
-        padding: 0;
-        box-sizing: border-box;
+      @font-face {
+        font-family: "Ortica Linear";
+        src: url("assets/fonts/ortica-linear-regular.woff2") format("woff2");
       }
-      html,
-      body {
-        margin: 0;
+      @font-face {
+        font-family: "Apfel Grotezk";
+        src: url("assets/fonts/apfel-grotezk-mittel.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "Martian Mono";
+        src: url("assets/fonts/martian-mono-nr-rg.woff2") format("woff2");
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box }
+      html, body, #root {
         width: 1920px;
         height: 1080px;
         overflow: hidden;
-        background: #0b0b0a;
+        background: var(--c-carbon, #0b0b0a);
       }
       #root {
         position: relative;
-        width: 1920px;
-        height: 1080px;
-        overflow: hidden;
+        --carbon: var(--c-carbon, #0b0b0a);
+        --volt: var(--c-volt, #d8ff00);
+        --bone: var(--c-paper, #efece4);
+        color: var(--bone);
+        font: 56px/1 "Apfel Grotezk", sans-serif;
+        letter-spacing: -0.025em;
         -webkit-font-smoothing: antialiased;
       }
-      #ground {
+      .shot { position: absolute; inset: 0 }
+      .serif { font-family: "Ortica Linear", serif; letter-spacing: -0.03em }
+      .mono { font-family: "Martian Mono", monospace; letter-spacing: -0.04em }
+      .volt { color: var(--volt) }
+
+      /* Shared registration for the hand-offs. The tool rows are 160 px apart. */
+      .agent {
+        position: absolute;
+        left: 192px;
+        top: 480px;
+        width: 160px;
+        height: 160px;
+        background: var(--bone);
+      }
+      .eyes {
+        position: absolute;
+        left: 56px;
+        top: 60px;
+        width: 64px;
+        height: 40px;
+        border-inline: 16px solid var(--carbon);
+      }
+      .agent-label, .box-name, .call-label {
+        position: absolute;
+        text-align: center;
+        line-height: 1.2;
+      }
+      .agent-label { left: 172px; top: 378px; width: 200px }
+      .box-name { left: 660px; top: 132px; width: 520px; font-size: 100px }
+      .call-label { left: 352px; top: 396px; width: 308px; font-size: 60px }
+      .filter-box {
+        position: absolute;
+        left: 660px;
+        top: 300px;
+        width: 520px;
+        height: 520px;
+        background: var(--volt);
+        color: var(--carbon);
+        overflow: hidden;
+      }
+      .tool {
+        position: absolute;
+        left: 1312px;
+        width: 416px;
+        height: 104px;
+        display: flex;
+        align-items: center;
+        gap: 30px;
+        padding-left: 32px;
+        font-size: 54px;
+        color: var(--carbon);
+        background: var(--bone);
+      }
+      .tool svg { width: 54px; height: 54px }
+      .parallel-title {
+        position: absolute;
+        top: 360px;
+        width: 100%;
+        height: 360px;
+        color: var(--carbon);
+        background: var(--bone);
+        text-align: center;
+        font-size: 284px;
+        line-height: 360px;
+        letter-spacing: -0.05em;
+      }
+      .hit {
         position: absolute;
         inset: 0;
-        background: var(--c-carbon, #0b0b0a);
-        z-index: 0;
+        color: var(--carbon);
+        background: var(--volt);
+        text-align: center;
+        display: grid;
+        place-items: center;
+        font-size: 196px;
+        line-height: 1.35;
       }
-      .scene-host {
-        z-index: 1;
-      }
+      .wires { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-width: 6 }
     </style>
   </head>
   <body>
-    <div
-      id="root"
-      data-composition-id="main"
-      data-start="0"
-      data-duration="22"
-      data-width="1920"
-      data-height="1080"
-    >
-      <!--
-        100% silent by design (film_silent is intentional): no audio of any kind.
-        One continuous carbon world. Act 2 opens on act 1's exact last frame, so the
-        cut at 4.4 s is invisible. Acts 3, 4 and 5 start 0.35 s early on the other
-        track and dissolve in while the outgoing act dissolves out (no blank frames,
-        no white flashes).
-      -->
-      <div id="ground" data-layout-ignore></div>
-
-      <div
-        id="act1-chain"
-        class="scene-host"
-        style="z-index: 1"
-        data-composition-id="act1-chain"
-        data-composition-src="compositions/act1-chain.html"
-        data-start="0"
-        data-duration="4.4"
-        data-track-index="1"
-        data-track-kind="graphics"
-        data-width="1920"
-        data-height="1080"
-      ></div>
-      <div
-        id="act2-batch"
-        class="scene-host"
-        style="z-index: 2"
-        data-composition-id="act2-batch"
-        data-composition-src="compositions/act2-batch.html"
-        data-start="4.4"
-        data-duration="4.8"
-        data-track-index="1"
-        data-track-kind="graphics"
-        data-width="1920"
-        data-height="1080"
-      ></div>
-      <div
-        id="act3-schemas"
-        class="scene-host"
-        style="z-index: 3"
-        data-composition-id="act3-schemas"
-        data-composition-src="compositions/act3-schemas.html"
-        data-start="8.85"
-        data-duration="4.95"
-        data-track-index="2"
-        data-track-kind="graphics"
-        data-width="1920"
-        data-height="1080"
-        data-layout-allow-overlap
-      ></div>
-      <div
-        id="act4-numbers"
-        class="scene-host"
-        style="z-index: 4"
-        data-composition-id="act4-numbers"
-        data-composition-src="compositions/act4-numbers.html"
-        data-start="13.45"
-        data-duration="4.15"
-        data-track-index="1"
-        data-track-kind="graphics"
-        data-width="1920"
-        data-height="1080"
-        data-layout-allow-overlap
-      ></div>
-      <div
-        id="act5-endcard"
-        class="scene-host"
-        style="z-index: 5"
-        data-composition-id="act5-endcard"
-        data-composition-src="compositions/act5-endcard.html"
-        data-start="17.25"
-        data-duration="4.75"
-        data-track-index="2"
-        data-track-kind="graphics"
-        data-width="1920"
-        data-height="1080"
-        data-layout-allow-overlap
-      ></div>
+    <!-- Silent by design. Each shot picks up the geometry of the previous one. -->
+    <div id="root" data-composition-id="main" data-start="0" data-duration="22" data-width="1920" data-height="1080">
+      <div id="act1-chain" class="clip shot" data-composition-id="act1-chain"
+        data-composition-src="compositions/act1-chain.html" data-start="0" data-duration="3.5"
+        data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="act2-batch" class="clip shot" data-composition-id="act2-batch"
+        data-composition-src="compositions/act2-batch.html" data-start="3.5" data-duration="4"
+        data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="act3-parallel" class="clip shot" data-composition-id="act3-parallel"
+        data-composition-src="compositions/act3-parallel.html" data-start="7.5" data-duration="5"
+        data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="act4-result" class="clip shot" data-composition-id="act4-result"
+        data-composition-src="compositions/act4-result.html" data-start="12.5" data-duration="6"
+        data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="act5-endcard" class="clip shot" data-composition-id="act5-endcard"
+        data-composition-src="compositions/act5-endcard.html" data-start="18.5" data-duration="3.5"
+        data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
     </div>
-
     <script>
       window.__timelines = window.__timelines || {};
-      window.__timelines["main"] = gsap.timeline({ paused: true });
+      window.__timelines.main = gsap.timeline({ paused: true });
     </script>
   </body>
 </html>

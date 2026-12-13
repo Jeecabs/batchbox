@@ -1,0 +1,114 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0 }
+    .filter-box svg { display: block }
+    .hit { opacity: 0 }
+  </style>
+
+  <div id="root" data-composition-id="act4-result" data-width="1920" data-height="1080" data-layout-allow-overlap>
+    <div id="result">
+      <div class="agent"><div class="eyes"></div></div>
+      <div class="agent-label">Agent</div>
+      <div class="box-name serif">batchbox</div>
+      <div class="call-label">One call</div>
+      <div class="tool" style="top: 348px">
+        <svg viewBox="-2 -2 44 44" fill="none" stroke="currentColor" stroke-width="3.8" aria-hidden="true"><path d="M2 5l15 15L2 35M23 35h16"/></svg>
+        <span>Shell</span>
+      </div>
+      <div class="tool" style="top: 508px">
+        <svg viewBox="-2 -2 44 44" fill="none" stroke="currentColor" stroke-width="3.8" aria-hidden="true"><path d="M1 5h15l5 5h18v25H1z M1 16h38"/></svg>
+        <span>Files</span>
+      </div>
+      <div class="tool" style="top: 668px">
+        <svg viewBox="-2 -2 44 44" fill="none" stroke="currentColor" stroke-width="3.8" aria-hidden="true"><path d="M1 3h38v13H1zM1 24h38v13H1zM7 9h5M7 30h5"/></svg>
+        <span>MCP servers</span>
+      </div>
+      <svg class="wires" viewBox="0 0 1920 1080" aria-hidden="true">
+        <path class="outbound" stroke="var(--bone)" d="M352 504H636m-22-22 22 22-22 22"/>
+        <path class="links" stroke="var(--bone)" d="M1180 400H1312 M1180 560H1312 M1180 720H1312"/>
+      </svg>
+      <div class="filter-box">
+        <svg viewBox="0 0 520 520" aria-hidden="true">
+          <defs>
+            <clipPath id="return-gaps">
+              <path d="M0 0h262v520H0z M270 0h46v520h-46z M326 0h34v520h-34z M372 0h24v520h-24z
+                       M410 0h16v520h-16z M442 0h12v520h-12z M472 0h10v520h-10z M512 0h8v520h-8z" />
+            </clipPath>
+          </defs>
+          <g class="traces" clip-path="url(#return-gaps)" fill="none" stroke="currentColor" stroke-width="7">
+            <path d="M520 52H456C270 52 250 324 56 324H0"/>
+            <path d="M520 64H456C270 64 250 324 56 324H0"/>
+            <path d="M520 76H456C270 76 250 324 56 324H0"/>
+            <path d="M520 88H456C270 88 250 324 56 324H0"/>
+            <path d="M520 100H456C270 100 250 324 56 324H0"/>
+            <path d="M520 112H456C270 112 250 324 56 324H0"/>
+            <path d="M520 124H456C270 124 250 324 56 324H0"/>
+            <path d="M520 136H456C270 136 250 324 56 324H0"/>
+            <path d="M520 148H456C270 148 250 324 56 324H0"/>
+
+            <path d="M520 212H456C270 212 250 324 56 324H0"/>
+            <path d="M520 224H456C270 224 250 324 56 324H0"/>
+            <path d="M520 236H456C270 236 250 324 56 324H0"/>
+            <path d="M520 248H456C270 248 250 324 56 324H0"/>
+            <path d="M520 260H456C270 260 250 324 56 324H0"/>
+            <path d="M520 272H456C270 272 250 324 56 324H0"/>
+            <path d="M520 284H456C270 284 250 324 56 324H0"/>
+            <path d="M520 296H456C270 296 250 324 56 324H0"/>
+            <path d="M520 308H456C270 308 250 324 56 324H0"/>
+
+            <path d="M520 372H456C270 372 250 324 56 324H0"/>
+            <path d="M520 384H456C270 384 250 324 56 324H0"/>
+            <path d="M520 396H456C270 396 250 324 56 324H0"/>
+            <path d="M520 408H456C270 408 250 324 56 324H0"/>
+            <path d="M520 420H456C270 420 250 324 56 324H0"/>
+            <path d="M520 432H456C270 432 250 324 56 324H0"/>
+            <path d="M520 444H456C270 444 250 324 56 324H0"/>
+            <path d="M520 456H456C270 456 250 324 56 324H0"/>
+            <path d="M520 468H456C270 468 250 324 56 324H0"/>
+          </g>
+        </svg>
+      </div>
+      <svg class="wires" viewBox="0 0 1920 1080" aria-hidden="true">
+        <path class="reply" d="M660 624H372m22-22-22 22 22 22" stroke="var(--volt)"/>
+      </svg>
+      <div class="hit serif"><span>Just the answer.</span></div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const tl = gsap.timeline({ paused: true });
+      const result = document.getElementById("result");
+      tl.fromTo(result.querySelectorAll(".tool"), { x: 660 },
+        { x: 0, duration: 0.5, ease: "expo.out", stagger: 0.055 }, 0);
+      tl.fromTo(result.querySelector(".agent"), { scale: 0 },
+        { scale: 1, duration: 0.53, ease: "expo.out" }, 0);
+      tl.fromTo(result.querySelector(".filter-box"), { scale: 0.28 },
+        { scale: 1, duration: 0.53, ease: "expo.out" }, 0);
+      tl.fromTo(result.querySelectorAll(".agent-label, .box-name, .call-label, .outbound, .links"), { opacity: 0 },
+        { opacity: 1, duration: 0.26 }, 0.12);
+
+      result.querySelectorAll(".traces path").forEach(path => {
+        const length = path.getTotalLength();
+        tl.fromTo(path, { strokeDasharray: length, strokeDashoffset: length },
+          { strokeDashoffset: 0, duration: 1, ease: "power2.inOut" }, 0.58);
+      });
+      tl.fromTo(result.querySelector(".reply"), { strokeDasharray: 380, strokeDashoffset: 380 },
+        { strokeDashoffset: 0, duration: 0.39, ease: "power2.out" }, 1.48);
+      tl.fromTo(result.querySelector(".eyes"), { scaleY: 1 },
+        { scaleY: 0.06, duration: 0.07, repeat: 1, yoyo: true }, 1.9);
+
+      tl.to(result.querySelectorAll(".agent-label, .box-name, .call-label"),
+        { opacity: 0, duration: 0.17 }, 2.96);
+      // The reply lands on the agent. Its 160 px square opens to fill the frame.
+      tl.fromTo(result.querySelector(".hit"), { clipPath: "inset(480px 1568px 440px 192px)" },
+        { clipPath: "inset(0px 0px 0px 0px)", duration: 0.55, ease: "power3.inOut", immediateRender: false }, 3.05);
+      tl.set(result.querySelector(".hit"), { opacity: 1 }, 3.05);
+      tl.fromTo(result.querySelector(".hit span"), { clipPath: "inset(0 100% 0 0)" },
+        { clipPath: "inset(0 0% 0 0)", duration: 0.66, ease: "power3.out" }, 3.34);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["act4-result"] = tl;
+    })();
+  </script>
+</template>

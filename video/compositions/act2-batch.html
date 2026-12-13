@@ -1,275 +1,92 @@
 <template>
   <style>
-    @font-face {
-      font-family: "Ortica Linear";
-      src: url("assets/fonts/ortica-linear-light.woff2") format("woff2");
-      font-weight: 300;
-      font-style: normal;
-    }
-    @font-face {
-      font-family: "Ortica Linear";
-      src: url("assets/fonts/ortica-linear-regular.woff2") format("woff2");
-      font-weight: 400;
-      font-style: normal;
-    }
-    @font-face {
-      font-family: "Ortica Linear";
-      src: url("assets/fonts/ortica-linear-bold.woff2") format("woff2");
-      font-weight: 700;
-      font-style: normal;
-    }
-    @font-face {
-      font-family: "Apfel Grotezk";
-      src: url("assets/fonts/apfel-grotezk-regular.woff2") format("woff2");
-      font-weight: 400;
-      font-style: normal;
-    }
-    @font-face {
-      font-family: "Martian Mono";
-      src: url("assets/fonts/martian-mono-nr-rg.woff2") format("woff2");
-      font-weight: 400;
-      font-style: normal;
-    }
-    #root {
-      --carbon: var(--c-carbon, #0b0b0a);
-      --volt: var(--c-volt, #d8ff00);
-      --bone: #efece4;
-      --ash: #9c978d;
+    #root { position: absolute; inset: 0 }
+    .filter-box svg { display: block }
+    .request {
       position: absolute;
-      inset: 0;
-      overflow: hidden;
-      color: var(--bone);
-      font-variant-numeric: tabular-nums;
-      font-variant-ligatures: none;
-      font-feature-settings: "liga" 0, "calt" 0;
-    }
-    #a2-stage {
-      position: absolute;
-      inset: 0;
-      background: var(--carbon);
-    }
-    .sans {
-      font-family: "Apfel Grotezk", sans-serif;
-    }
-    .mono {
-      font-family: "Martian Mono", monospace;
-    }
-
-    /* act 1's last frame, so the cut at 4.4 s is invisible */
-    #a2-ghost-head {
-      position: absolute;
-      left: 140px;
-      top: 210px;
-      font-size: 48px;
-      line-height: 60px;
-      white-space: nowrap;
-    }
-    #a2-ghost-track {
-      position: absolute;
-      left: 140px;
-      top: 502px;
-      width: 1640px;
-      height: 1px;
-      background: #242320;
-    }
-    .a2-g {
-      position: absolute;
-      top: 470px;
-      width: 148px;
-      height: 64px;
-      border: 1px solid #5a5750;
-      background-color: var(--carbon);
-      background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12'><path d='M-3 3L3 -3M0 12L12 0M9 15L15 9' stroke='%23302e2a' stroke-width='1.5'/></svg>");
-    }
-    #a2-ghost-count {
-      position: absolute;
-      right: 140px;
-      bottom: 186px;
-      font-family: "Ortica Linear", serif;
-      font-weight: 300;
-      font-size: 56px;
-      line-height: 68px;
-      letter-spacing: -0.02em;
-      color: var(--ash);
-      white-space: nowrap;
-    }
-
-    /* act 2 proper */
-    #a2-head {
-      position: absolute;
-      left: 140px;
-      top: 150px;
-      font-size: 48px;
-      line-height: 60px;
-      white-space: nowrap;
-    }
-    .a2-bar {
-      position: absolute;
-      left: 140px;
-      width: 460px;
-      height: 18px;
-      background: #5a5750;
-      transform-origin: 0 0;
-    }
-    #a2-blade {
-      position: absolute;
-      left: 620px;
-      top: 316px;
-      width: 2px;
-      height: 354px;
+      top: 498px;
+      left: 352px;
+      width: 42px;
+      height: 12px;
       background: var(--volt);
-      transform-origin: 50% 0;
     }
-    #a2-out {
-      position: absolute;
-      left: 642px;
-      top: 484px;
-      width: 140px;
-      height: 18px;
-      background: var(--volt);
-      transform-origin: 0 50%;
-    }
-    #a2-code {
-      position: absolute;
-      left: 880px;
-      top: 340px;
-      padding-left: 24px;
-      font-size: 28px;
-      line-height: 52px;
-      letter-spacing: -0.02em;
-      white-space: pre;
-    }
-    #a2-rule {
-      position: absolute;
-      left: 880px;
-      top: 340px;
-      width: 2px;
-      height: 156px;
-      background: #4a4842;
-      transform-origin: 50% 0;
-    }
-    .a2-line {
-      height: 52px;
-    }
-    #a2-pay {
-      position: absolute;
-      left: 880px;
-      top: 596px;
-      display: flex;
-      align-items: center;
-      gap: 28px;
-      white-space: nowrap;
-    }
-    #a2-turn {
-      font-family: "Ortica Linear", serif;
-      font-weight: 400;
-      font-size: 86px;
-      line-height: 108px;
-      letter-spacing: -0.02em;
-    }
-    #a2-bytes {
-      height: 108px;
-      padding: 0 24px;
-      background: var(--volt);
-      color: var(--carbon);
-      font-family: "Ortica Linear", serif;
-      font-weight: 700;
-      font-size: 74px;
-      line-height: 108px;
-      letter-spacing: -0.02em;
-    }
-    #a2-cap {
-      position: absolute;
-      left: 880px;
-      top: 740px;
-      font-size: 30px;
-      line-height: 40px;
-      color: var(--ash);
-      white-space: nowrap;
-    }
+    .shutters { position: absolute; inset: 0 }
+    .shutters > div { position: absolute; width: 100%; height: 360px; background: var(--bone) }
+    .shutters > div:last-child { bottom: 0 }
   </style>
 
   <div id="root" data-composition-id="act2-batch" data-width="1920" data-height="1080" data-layout-allow-overlap>
-    <div id="a2-stage">
-      <div id="a2-ghost-head" class="sans">One tool call at a time stalls your agent.</div>
-      <div id="a2-ghost-track"></div>
-      <div class="a2-g" style="left: 140px"></div>
-      <div class="a2-g" style="left: 304px"></div>
-      <div class="a2-g" style="left: 468px"></div>
-      <div class="a2-g" style="left: 632px"></div>
-      <div class="a2-g" style="left: 796px"></div>
-      <div class="a2-g" style="left: 960px"></div>
-      <div class="a2-g" style="left: 1124px"></div>
-      <div class="a2-g" style="left: 1288px"></div>
-      <div class="a2-g" style="left: 1452px"></div>
-      <div class="a2-g" style="left: 1616px"></div>
-      <div id="a2-ghost-count">Waiting on every round trip.</div>
-
-      <div id="a2-head" class="sans">Run them together in a sealed sandbox.</div>
-
-      <div class="a2-bar" style="top: 340px"></div>
-      <div class="a2-bar" style="top: 372px"></div>
-      <div class="a2-bar" style="top: 404px"></div>
-      <div class="a2-bar" style="top: 436px"></div>
-      <div class="a2-bar" style="top: 468px"></div>
-      <div class="a2-bar" style="top: 500px"></div>
-      <div class="a2-bar" style="top: 532px"></div>
-      <div class="a2-bar" style="top: 564px"></div>
-      <div class="a2-bar" style="top: 596px"></div>
-      <div class="a2-bar" style="top: 628px"></div>
-      <div id="a2-blade"></div>
-      <div id="a2-out"></div>
-
-      <div id="a2-rule"></div>
-      <div id="a2-code" class="mono"><div class="a2-line">const files = await listFiles()</div><div class="a2-line">const reads = await Promise.all(files.map(read))</div><div class="a2-line">return summarize(reads)</div></div>
-
-      <div id="a2-pay">
-        <span id="a2-turn">One pass.</span>
-        <span id="a2-bytes">Clean context.</span>
+    <div id="batch">
+      <svg class="wires" viewBox="0 0 1920 1080" aria-hidden="true">
+        <path class="outbound" stroke="var(--bone)" d="M352 504H636m-22-22 22 22-22 22"/>
+        <path class="links" stroke="var(--bone)" d="M1180 400H1312 M1180 560H1312 M1180 720H1312"/>
+      </svg>
+      <div class="agent"><div class="eyes"></div></div>
+      <div class="agent-label">Agent</div>
+      <div class="box-name serif">batchbox</div>
+      <div class="call-label">One call</div>
+      <div class="tool" style="top: 348px">
+        <svg viewBox="-2 -2 44 44" fill="none" stroke="currentColor" stroke-width="3.8" aria-hidden="true"><path d="M2 5l15 15L2 35M23 35h16"/></svg>
+        <span>Shell</span>
       </div>
-      <div id="a2-cap" class="sans">Only the answer leaves</div>
+      <div class="tool" style="top: 508px">
+        <svg viewBox="-2 -2 44 44" fill="none" stroke="currentColor" stroke-width="3.8" aria-hidden="true"><path d="M1 5h15l5 5h18v25H1z M1 16h38"/></svg>
+        <span>Files</span>
+      </div>
+      <div class="tool" style="top: 668px">
+        <svg viewBox="-2 -2 44 44" fill="none" stroke="currentColor" stroke-width="3.8" aria-hidden="true"><path d="M1 3h38v13H1zM1 24h38v13H1zM7 9h5M7 30h5"/></svg>
+        <span>MCP servers</span>
+      </div>
+      <div class="filter-box">
+        <svg viewBox="0 0 520 520" fill="none" stroke="currentColor" stroke-width="10" aria-hidden="true">
+          <path d="M0 204H48C248 204 280 100 458 100H520"/>
+          <path d="M0 204H48C248 204 280 260 458 260H520"/>
+          <path d="M0 204H48C248 204 280 420 458 420H520"/>
+        </svg>
+      </div>
+      <div class="request"></div>
+      <div class="shutters" aria-hidden="true">
+        <div></div>
+        <div class="parallel-title serif">In parallel.</div>
+        <div></div>
+      </div>
     </div>
   </div>
 
   <script>
-    (function () {
+    (() => {
       const tl = gsap.timeline({ paused: true });
-      const bars = gsap.utils.toArray(".a2-bar");
+      const batch = document.getElementById("batch");
+      const tools = batch.querySelectorAll(".tool");
+      tl.fromTo(batch.querySelectorAll(".agent-label, .tool > *"), { opacity: 0 },
+        { opacity: 1, duration: 0.23, ease: "power2.out" }, 0);
+      tl.fromTo(batch.querySelector(".filter-box"), { scale: 0 },
+        { scale: 1, duration: 0.72, ease: "expo.out" }, 0);
+      tl.fromTo(batch.querySelector(".box-name"), { clipPath: "inset(100% 0 0 0)" },
+        { clipPath: "inset(0% 0 0 0)", duration: 0.48, ease: "power3.out" }, 0.32);
+      tl.fromTo(batch.querySelector(".outbound"), { strokeDasharray: 380, strokeDashoffset: 380 },
+        { strokeDashoffset: 0, duration: 0.45, ease: "power2.inOut" }, 0.58);
+      tl.fromTo(batch.querySelector(".call-label"), { opacity: 0 },
+        { opacity: 1, duration: 0.24 }, 0.76);
+      tl.fromTo(batch.querySelector(".request"), { scaleX: 0, x: 0 },
+        { scaleX: 1, x: 266, duration: 0.46, ease: "power2.in" }, 1.14);
+      tl.set(batch.querySelector(".request"), { opacity: 0 }, 1.6);
 
-      // act 1's chain yields: its headline, counter and hatched blocks step back
-      tl.fromTo(["#a2-ghost-head", "#a2-ghost-count"], { opacity: 1, y: 0 },
-        { opacity: 0, y: -10, duration: 0.4, ease: "power2.in" }, 0);
-      tl.fromTo([".a2-g", "#a2-ghost-track"], { opacity: 1 }, { opacity: 0, duration: 0.35, ease: "power2.out" }, 0.18);
-
-      // each block glides into a stacked lane (horizontal sequence becomes a parallel stack)
-      const STUB = 56 / 460;
-      bars.forEach((bar, i) => {
-        tl.fromTo(bar,
-          { x: 164 * i, y: 130 - 32 * i, scaleX: 148 / 460, scaleY: 64 / 18, opacity: 0 },
-          { x: 0, y: 0, scaleX: STUB, scaleY: 1, opacity: 1, duration: 0.7, ease: "power3.inOut" },
-          0.15 + i * 0.012);
+      // The same call passes through the box and reaches all three tools together.
+      batch.querySelectorAll(".filter-box path").forEach(path => {
+        const length = path.getTotalLength();
+        tl.fromTo(path, { strokeDasharray: length, strokeDashoffset: length },
+          { strokeDashoffset: 0, duration: 0.89, ease: "power2.out" }, 1.58);
       });
+      tl.fromTo(batch.querySelector(".links"), { strokeDasharray: 132, strokeDashoffset: 132 },
+        { strokeDashoffset: 0, duration: 0.24, ease: "power1.out" }, 2.26);
+      tl.fromTo(tools, { x: 0 }, { x: 8, duration: 0.12, repeat: 1, yoyo: true, ease: "power2.out" }, 2.45);
+      tl.fromTo(batch.querySelector(".eyes"), { scaleY: 1 },
+        { scaleY: 0.05, duration: 0.07, repeat: 1, yoyo: true }, 3.02);
 
-      tl.fromTo("#a2-head", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.7, ease: "power3.out" }, 0.4);
-      tl.fromTo("#a2-blade", { scaleY: 0 }, { scaleY: 1, duration: 0.6, ease: "expo.out" }, 0.75);
-      tl.fromTo("#a2-rule", { scaleY: 0 }, { scaleY: 1, duration: 0.6, ease: "expo.out" }, 0.8);
-      tl.fromTo(".a2-line", { opacity: 0, x: -14 },
-        { opacity: 1, x: 0, duration: 0.55, ease: "power3.out", stagger: 0.14 }, 0.85);
-
-      // one parallel sweep: all ten fire together and hit the filter
-      tl.fromTo(bars, { scaleX: STUB, backgroundColor: "#5a5750" },
-        { scaleX: 1, backgroundColor: "#efece4", duration: 0.5, ease: "power3.inOut", immediateRender: false }, 1.45);
-      tl.fromTo(bars, { opacity: 1 }, { opacity: 0.26, duration: 0.45, ease: "power2.out", immediateRender: false }, 2.0);
-      tl.fromTo("#a2-out", { scaleX: 0 }, { scaleX: 1, duration: 0.6, ease: "expo.out" }, 2.05);
-
-      // payoff
-      tl.fromTo("#a2-turn", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.7, ease: "power3.out" }, 2.4);
-      tl.fromTo("#a2-bytes", { clipPath: "inset(0% 100% 0% 0%)" },
-        { clipPath: "inset(0% 0% 0% 0%)", duration: 0.6, ease: "expo.out" }, 2.6);
-      tl.fromTo("#a2-cap", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.55, ease: "power3.out" }, 2.65);
-
-      // calm hand-off: content dissolves while act 3 rises on top of the shared carbon
-      tl.fromTo("#a2-stage", { opacity: 1 }, { opacity: 0, duration: 0.25, ease: "power2.out" }, 4.45);
+      // The three tool strips wipe into the next shot at the same speed.
+      tl.fromTo(batch.querySelectorAll(".shutters > div"), { clipPath: "inset(0 0 0 100%)" },
+        { clipPath: "inset(0 0 0 0%)", duration: 0.47, stagger: 0.045, ease: "power3.inOut" }, 3.42);
 
       window.__timelines = window.__timelines || {};
       window.__timelines["act2-batch"] = tl;
