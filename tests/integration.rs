@@ -1,0 +1,235 @@
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use serde_json::{Value, json};
+
+fn bin() -> &'static str {
+    env!("CARGO_BIN_EXE_batchbox")
+}
+
+#[test]
+fn cli_version_help_and_unknown_flags() {
+    let ver = Command::new(bin()).arg("--version").output().unwrap();
+    assert!(ver.status.success());
+    let stdout = String::from_utf8_lossy(&ver.stdout);
+    assert!(stdout.starts_with("batchbox "), "{stdout}");
+
+    let help = Command::new(bin()).arg("--help").output().unwrap();
+    assert!(help.status.success());
+    let help_out = String::from_utf8_lossy(&help.stdout);
+    assert!(help_out.contains("USAGE:") && help_out.contains("--check"), "{help_out}");
+
+    let bad = Command::new(bin()).arg("--does-not-exist").output().unwrap();
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("unknown option"));
+}
+
+#[test]
+fn cli_check_validates_config_expansion_and_errors() {
+    let dir = std::env::temp_dir().join(format!("batchbox-cli-check-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let good_cfg = dir.join("servers.json");
+    std::fs::write(
+        &good_cfg,
+        r#"{
+          "mcpServers": {
+            "docs": { "type": "http", "url": "https://example.com/${BATCHBOX_TEST_PATH:-mcp}" },
+            "off": { "command": "echo", "disabled": true },
+            "self_ref": { "command": "batchbox" }
+          }
+        }"#,
+    )
+    .unwrap();
+
+    let ok = Command::new(bin())
+        .args(["--check", "--config"])
+        .arg(&good_cfg)
+        .env("BATCHBOX_DEFAULT_MAX_OUTPUT_TOKENS", "2500")
+        .output()
+        .unwrap();
+    assert!(ok.status.success(), "stderr: {}", String::from_utf8_lossy(&ok.stderr));
+    let out = String::from_utf8_lossy(&ok.stdout);
+    assert!(out.contains("configuration OK"), "{out}");
+    assert!(out.contains("downstream servers (1): docs"), "{out}");
+    assert!(out.contains("skipped (disabled): off"), "{out}");
+    assert!(out.contains("skipped (self-reference): self_ref"), "{out}");
+
+    let bad_cfg = dir.join("invalid.json");
+    std::fs::write(&bad_cfg, r#"{"mcpServers": {"broken": {}}}"#).unwrap();
+    let bad = Command::new(bin()).args(["--check"]).arg(&bad_cfg).output().unwrap();
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("invalid server `broken`"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stdio_mcp_e2e_session_store_spill_and_cleanup() {
+    let mut child = Command::new(bin())
+        .env("BATCHBOX_DEFAULT_MAX_OUTPUT_TOKENS", "2500")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let pid = child.id();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    let mut send = |msg: &Value| {
+        writeln!(stdin, "{msg}").unwrap();
+        stdin.flush().unwrap();
+    };
+    let mut recv_id = |expected_id: u64| -> Value {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let n = stdout.read_line(&mut line).unwrap();
+            assert!(n > 0, "unexpected EOF waiting for response {expected_id}");
+            let msg: Value = serde_json::from_str(&line).unwrap();
+            if msg.get("id").and_then(Value::as_u64) == Some(expected_id) {
+                return msg;
+            }
+        }
+    };
+
+    // 1. Initialize MCP session
+    send(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": { "name": "batchbox-integration-test", "version": "1.0.0" }
+        }
+    }));
+    let init = recv_id(1);
+    assert_eq!(init["result"]["serverInfo"]["name"], "batchbox", "{init}");
+    send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+
+    // 2. List tools
+    send(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} }));
+    let list = recv_id(2);
+    let tools = list["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0]["name"], "batchbox");
+
+    // 3. Call batchbox to store state + run bash
+    send(&json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": {
+            "name": "batchbox",
+            "arguments": {
+                "code": "store('answer', 41); const r = await tools.bash({ command: 'echo hello-mcp' }); return r.output.trim();"
+            }
+        }
+    }));
+    let call1 = recv_id(3);
+    assert_eq!(call1["result"]["isError"], Value::Bool(false), "{call1}");
+    let text1 = call1["result"]["content"].as_array().unwrap().iter().filter_map(|c| c["text"].as_str()).collect::<String>();
+    assert!(text1.contains("Script completed") && text1.contains("hello-mcp"), "{text1}");
+
+    // 4. Second call verifies store() persistence across turns and triggers a spill file
+    send(&json!({
+        "jsonrpc": "2.0",
+        "id": 4,
+        "method": "tools/call",
+        "params": {
+            "name": "batchbox",
+            "arguments": {
+                "code": "// @options: {\"max_output_tokens\": 10}\nconst n = load('answer') + 1; return { n, rows: Array.from({ length: 30 }, (_, i) => ({ i, v: 'payload' })) };"
+            }
+        }
+    }));
+    let call2 = recv_id(4);
+    assert_eq!(call2["result"]["isError"], Value::Bool(false), "{call2}");
+    let text2 = call2["result"]["content"].as_array().unwrap().iter().filter_map(|c| c["text"].as_str()).collect::<String>();
+    assert!(text2.contains("Warning: truncated output"), "{text2}");
+    let start = text2.find("[Full output: ").unwrap() + "[Full output: ".len();
+    let end = text2[start..].find(" (read with offset/limit)]").unwrap() + start;
+    let spill_path = PathBuf::from(&text2[start..end]);
+    let spill_body = std::fs::read_to_string(&spill_path).unwrap();
+    assert!(spill_body.contains("\"n\": 42"), "{spill_body}");
+
+    // 5. Close stdin cleanly and verify server exits 0 and removes its temp spill directory
+    drop(stdin);
+    let status = child.wait().unwrap();
+    assert!(status.success(), "expected clean exit on EOF, got {status}");
+    let spill_dir = std::env::temp_dir().join(format!("batchbox-{pid}"));
+    assert!(!spill_dir.exists(), "expected spill dir {} to be removed on exit", spill_dir.display());
+}
+
+#[cfg(unix)]
+#[test]
+fn stdio_mcp_cleans_up_spill_dir_on_sigterm() {
+    let mut child = Command::new(bin())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let pid = child.id();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    let mut send = |msg: &Value| {
+        writeln!(stdin, "{msg}").unwrap();
+        stdin.flush().unwrap();
+    };
+    let mut recv_id = |expected_id: u64| -> Value {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let n = stdout.read_line(&mut line).unwrap();
+            assert!(n > 0, "unexpected EOF waiting for response {expected_id}");
+            let msg: Value = serde_json::from_str(&line).unwrap();
+            if msg.get("id").and_then(Value::as_u64) == Some(expected_id) {
+                return msg;
+            }
+        }
+    };
+
+    send(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": { "name": "batchbox-sigterm-test", "version": "1.0.0" }
+        }
+    }));
+    let _ = recv_id(1);
+    send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+
+    send(&json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": {
+            "name": "batchbox",
+            "arguments": {
+                "code": "// @options: {\"max_output_tokens\": 5}\nreturn 'x'.repeat(500);"
+            }
+        }
+    }));
+    let _ = recv_id(2);
+    let spill_dir = std::env::temp_dir().join(format!("batchbox-{pid}"));
+    assert!(spill_dir.exists(), "expected spill dir {} to exist before SIGTERM", spill_dir.display());
+
+    // Send SIGTERM while stdin is still open and verify graceful shutdown + cleanup.
+    // SAFETY: `pid` is the live child process we spawned above.
+    let rc = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+    assert_eq!(rc, 0);
+    let status = child.wait().unwrap();
+    assert!(status.success(), "expected graceful exit on SIGTERM, got {status}");
+    assert!(!spill_dir.exists(), "expected spill dir {} to be removed on SIGTERM", spill_dir.display());
+}

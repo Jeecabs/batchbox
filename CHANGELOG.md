@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to `batchbox` will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-12-13
+
+### Added
+- Sandboxed QuickJS MCP server (`batchbox`) enabling any MCP-compatible coding agent to batch, parallelize, and filter tool calls inside a single turn.
+- Built-in `tools.bash`, `tools.read`, `tools.write`, and `tools.edit` tools plus downstream stdio and streamable HTTP MCP client support (`tools.mcp__<server>__<tool>`).
+- On-demand BM25 tool discovery (`searchTools`, `describeTool`, `describeNamespace`, `ALL_TOOLS`) and optimistic-concurrency session state (`store`, `load`).
+- CLI flags: `--version` / `-V`, `--help` / `-h`, `--config <path>` / `-c`, and `--check` to validate downstream MCP config, environment expansion, and `BATCHBOX_DEFAULT_MAX_OUTPUT_TOKENS` without starting the stdio server.
+- Graceful `SIGINT` and `SIGTERM` shutdown handling so spill temp directories and downstream child servers clean up cleanly on termination.
+- Private spill directories (`0700` dir, `0600` files, dead-PID sweep on startup), atomic symlink- and permission-preserving `tools.edit` writes, 64 MiB output cap, 256 MB QuickJS heap limit, and self-recursion guard.
+- End-to-end stdio JSON-RPC integration tests (`tests/integration.rs`) alongside unit tests (`src/main.rs`).
+- Cross-platform GitHub Actions CI (`ci.yml`), tagged release builds (`release.yml`) for macOS and Linux (`arm64` and `x86_64`), SHA-256 verified `install.sh`, `cargo-binstall` metadata, MIT `LICENSE`, `SECURITY.md`, and bundled Antigravity plugin (`antigravity-plugin/`).
+- Reproducible HyperFrames launch film (`video/`, `assets/batchbox-showcase.mp4`) and unified geometric mark (`assets/batchbox-mark.png`).

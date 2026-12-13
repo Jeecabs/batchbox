@@ -1,0 +1,123 @@
+<template>
+  <style>
+    @font-face {
+      font-family: "Ortica Linear";
+      src: url("assets/fonts/ortica-linear-light.woff2") format("woff2");
+      font-weight: 300;
+      font-style: normal;
+    }
+    @font-face {
+      font-family: "Apfel Grotezk";
+      src: url("assets/fonts/apfel-grotezk-regular.woff2") format("woff2");
+      font-weight: 400;
+      font-style: normal;
+    }
+    @font-face {
+      font-family: "Martian Mono";
+      src: url("assets/fonts/martian-mono-nr-rg.woff2") format("woff2");
+      font-weight: 400;
+      font-style: normal;
+    }
+    #root {
+      --carbon: var(--c-carbon, #0b0b0a);
+      --bone: #efece4;
+      --ash: #9c978d;
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      color: var(--bone);
+      font-variant-numeric: tabular-nums;
+      font-variant-ligatures: none;
+      font-feature-settings: "liga" 0, "calt" 0;
+    }
+    #a1-stage {
+      position: absolute;
+      inset: 0;
+    }
+    #a1-head {
+      position: absolute;
+      left: 140px;
+      top: 210px;
+      font-family: "Apfel Grotezk", sans-serif;
+      font-size: 48px;
+      line-height: 60px;
+      white-space: nowrap;
+    }
+    #a1-track {
+      position: absolute;
+      left: 140px;
+      top: 502px;
+      width: 1640px;
+      height: 1px;
+      background: #242320;
+    }
+    .a1-blk {
+      position: absolute;
+      top: 470px;
+      width: 148px;
+      height: 64px;
+      border: 1px solid #5a5750;
+      background-color: var(--carbon);
+      background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12'><path d='M-3 3L3 -3M0 12L12 0M9 15L15 9' stroke='%23302e2a' stroke-width='1.5'/></svg>");
+    }
+    .a1-hot {
+      position: absolute;
+      inset: -1px;
+      border: 1px solid var(--bone);
+    }
+    #a1-count {
+      position: absolute;
+      right: 140px;
+      bottom: 186px;
+      font-family: "Ortica Linear", serif;
+      font-weight: 300;
+      font-size: 56px;
+      line-height: 68px;
+      letter-spacing: -0.02em;
+      color: var(--ash);
+      white-space: nowrap;
+    }
+  </style>
+
+  <div id="root" data-composition-id="act1-chain" data-width="1920" data-height="1080">
+    <div id="a1-stage">
+      <div id="a1-head">One tool call at a time stalls your agent.</div>
+
+      <div id="a1-track"></div>
+      <div class="a1-blk" style="left: 140px"><div class="a1-hot"></div></div>
+      <div class="a1-blk" style="left: 304px"><div class="a1-hot"></div></div>
+      <div class="a1-blk" style="left: 468px"><div class="a1-hot"></div></div>
+      <div class="a1-blk" style="left: 632px"><div class="a1-hot"></div></div>
+      <div class="a1-blk" style="left: 796px"><div class="a1-hot"></div></div>
+      <div class="a1-blk" style="left: 960px"><div class="a1-hot"></div></div>
+      <div class="a1-blk" style="left: 1124px"><div class="a1-hot"></div></div>
+      <div class="a1-blk" style="left: 1288px"><div class="a1-hot"></div></div>
+      <div class="a1-blk" style="left: 1452px"><div class="a1-hot"></div></div>
+      <div class="a1-blk" style="left: 1616px"><div class="a1-hot"></div></div>
+
+      <div id="a1-count">Waiting on every round trip.</div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      const STEP = 0.28;
+      const blocks = gsap.utils.toArray(".a1-blk");
+      const hots = gsap.utils.toArray(".a1-hot");
+
+      // block 1 is lit on frame 0, blocks 2 to 10 arrive one by one: slow on purpose
+      blocks.forEach((blk, i) => {
+        if (i === 0) return;
+        tl.fromTo(blk, { opacity: 0, x: -20 }, { opacity: 1, x: 0, duration: 0.4, ease: "power3.out" }, i * STEP);
+      });
+      hots.forEach((hot, i) => {
+        tl.fromTo(hot, { opacity: 1 }, { opacity: 0, duration: 0.6, ease: "power2.out" }, i * STEP + 0.3);
+      });
+      tl.fromTo("#a1-count", { opacity: 0.35 }, { opacity: 1, duration: 2.2, ease: "power2.out" }, 0.2);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["act1-chain"] = tl;
+    })();
+  </script>
+</template>

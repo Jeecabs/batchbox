@@ -16,7 +16,7 @@ Global helpers:
 - `exit()`: ends the script successfully.
 - `text(value)`: appends a text item. Strings are added as is, other values as JSON.
 - `image(value)`: appends an image: a base64 `data:` URL, an `{ image_url }` object, or an image block `{ type: "image", data, mimeType }` such as MCP tools return. PNG, JPEG, GIF, and WebP.
-- `store(key, value)` / `load(key)`: keep small JSON values across codemode calls in this session. Storing `undefined` deletes the key. Writes are kept only if the script succeeds and no key it loaded was changed by another script while it ran. At most 262144 characters of JSON per value, 1048576 in total.
+- `store(key, value)` / `load(key)`: keep small JSON values across batchbox calls in this session. Storing `undefined` deletes the key. Writes are kept only if the script succeeds and no key it loaded was changed by another script while it ran. At most 262144 characters of JSON per value, 1048576 in total.
 - `ALL_TOOLS`: every callable tool as `{ name, description }`.
 - `searchTools(query, { limit?, namespace? })`: resolves to the best matching tools (BM25, default limit 8) as `{ name, description }`.
 - `describeTool(name)`: resolves to a tool's description, input JSON Schema, and result shape, or `undefined`.

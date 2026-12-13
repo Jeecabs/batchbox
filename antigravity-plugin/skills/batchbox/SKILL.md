@@ -1,14 +1,14 @@
 ---
-name: codemode
+name: batchbox
 description: >-
-  Write effective JavaScript orchestration scripts for the codemode MCP tool.
+  Write effective JavaScript orchestration scripts for the batchbox MCP tool.
   Use when batching parallel tool calls, filtering large command or file outputs,
-  persisting small state across turns, or wiring downstream MCP servers into codemode.
+  persisting small state across turns, or wiring downstream MCP servers into batchbox.
 ---
 
-# Codemode Playbook
+# Batchbox Playbook
 
-Use `codemode` (`mcp_codemode_js_codemode`) to collapse multi-step tool chains into one turn and keep raw intermediate data out of context.
+Use `batchbox` (`mcp_batchbox_js_batchbox`) to collapse multi-step tool chains into one turn and keep raw intermediate data out of context.
 
 ## Patterns
 
@@ -32,7 +32,7 @@ return { top: ok.sort((a, b) => b.lines - a.lines).slice(0, 10), failed };
 
 ### 2. Discover and call downstream MCP servers
 
-Downstream servers configured via `CODEMODE_MCP_CONFIG` or `${PLUGIN_DATA}/servers.json` are exposed as `tools.mcp__<server>__<tool>`:
+Downstream servers configured via `BATCHBOX_MCP_CONFIG` or `${PLUGIN_DATA}/servers.json` are exposed as `tools.mcp__<server>__<tool>`:
 
 ```js
 const matches = await searchTools("database tables");
@@ -54,8 +54,8 @@ Use `describeNamespace(server)` to inspect a server's connection status, instruc
 
 ## Configuring downstream MCP servers
 
-To expose other MCP servers inside `codemode` without modifying the plugin directory:
+To expose other MCP servers inside `batchbox` without modifying the plugin directory:
 
-1. Create a standard `mcpServers` JSON file (Claude Code `.mcp.json` or Antigravity `mcp_config.json` format, supporting `command`/`args`/`env`/`cwd`, `url`/`serverUrl`/`headers`, `disabled`, `enabledTools`, and `disabledTools`).
-2. Save it to `~/.gemini/antigravity-cli/plugin_data/codemode/servers.json` (or set `CODEMODE_MCP_CONFIG=/path/to/servers.json` in your shell).
-3. Restart the `codemode_js` server from `/mcp`.
+1. Create a standard `mcpServers` JSON file (supporting `command`/`args`/`env`/`cwd`, `url`/`serverUrl`/`headers`, `disabled`, `enabledTools`, and `disabledTools`).
+2. Save it to `~/.gemini/antigravity-cli/plugin_data/batchbox/servers.json` (or set `BATCHBOX_MCP_CONFIG=/path/to/servers.json` in your shell).
+3. Restart the `batchbox_js` server from `/mcp`.

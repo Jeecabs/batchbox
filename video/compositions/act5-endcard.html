@@ -1,0 +1,188 @@
+<template>
+  <style>
+    @font-face {
+      font-family: "Ortica Linear";
+      src: url("assets/fonts/ortica-linear-regular.woff2") format("woff2");
+      font-weight: 400;
+      font-style: normal;
+    }
+    @font-face {
+      font-family: "Apfel Grotezk";
+      src: url("assets/fonts/apfel-grotezk-regular.woff2") format("woff2");
+      font-weight: 400;
+      font-style: normal;
+    }
+    @font-face {
+      font-family: "Martian Mono";
+      src: url("assets/fonts/martian-mono-nr-rg.woff2") format("woff2");
+      font-weight: 400;
+      font-style: normal;
+    }
+    @font-face {
+      font-family: "Martian Mono";
+      src: url("assets/fonts/martian-mono-nr-bd.woff2") format("woff2");
+      font-weight: 700;
+      font-style: normal;
+    }
+    #root {
+      --carbon: var(--c-carbon, #0b0b0a);
+      --volt: var(--c-volt, #d8ff00);
+      --bone: #efece4;
+      --ash: #9c978d;
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      color: var(--bone);
+      font-variant-numeric: tabular-nums;
+      font-variant-ligatures: none;
+      font-feature-settings: "liga" 0, "calt" 0;
+    }
+    #a5-stage {
+      position: absolute;
+      inset: 0;
+    }
+    .sans {
+      font-family: "Apfel Grotezk", sans-serif;
+    }
+    .mono {
+      font-family: "Martian Mono", monospace;
+    }
+    #a5-mark {
+      position: absolute;
+      left: 140px;
+      top: 220px;
+      width: 124px;
+      height: 124px;
+    }
+    #a5-word {
+      position: absolute;
+      left: 308px;
+      top: 211px;
+      font-family: "Ortica Linear", serif;
+      font-size: 148px;
+      line-height: 148px;
+      letter-spacing: -0.03em;
+      white-space: nowrap;
+    }
+    #a5-tag {
+      position: absolute;
+      left: 140px;
+      top: 400px;
+      font-size: 36px;
+      line-height: 46px;
+      color: #b8b3a8;
+      white-space: nowrap;
+    }
+    #a5-install {
+      position: absolute;
+      left: 140px;
+      top: 530px;
+      width: 1640px;
+      height: 80px;
+      border: 1px solid #36342f;
+      background: #11110f;
+      padding: 0 36px;
+      display: flex;
+      align-items: center;
+      font-size: 28px;
+      line-height: 78px;
+      letter-spacing: -0.03em;
+      white-space: pre;
+    }
+    #a5-install b {
+      color: var(--volt);
+      font-weight: 700;
+    }
+    #a5-second {
+      position: absolute;
+      left: 140px;
+      top: 636px;
+      display: flex;
+      gap: 56px;
+      font-size: 28px;
+      line-height: 36px;
+      color: var(--ash);
+      white-space: nowrap;
+    }
+    #a5-rule {
+      position: absolute;
+      left: 140px;
+      top: 930px;
+      width: 1640px;
+      height: 1px;
+      background: #22211e;
+      transform-origin: 0 50%;
+    }
+    #a5-agent {
+      position: absolute;
+      left: 140px;
+      top: 960px;
+      font-size: 28px;
+      line-height: 36px;
+      color: var(--ash);
+      white-space: nowrap;
+    }
+    #a5-repo {
+      position: absolute;
+      right: 140px;
+      top: 960px;
+      font-size: 28px;
+      line-height: 36px;
+      color: var(--bone);
+      white-space: nowrap;
+    }
+    #a5-repo span {
+      padding-bottom: 4px;
+      border-bottom: 2px solid var(--volt);
+    }
+  </style>
+
+  <div id="root" data-composition-id="act5-endcard" data-width="1920" data-height="1080" data-layout-allow-overlap>
+    <div id="a5-stage">
+      <svg id="a5-mark" viewBox="13 13 94 94" shape-rendering="crispEdges" aria-hidden="true">
+        <rect class="a5-bar" x="13" y="13" width="42" height="16" fill="#efece4" />
+        <rect class="a5-bar" x="13" y="39" width="42" height="16" fill="#efece4" />
+        <rect class="a5-bar" x="13" y="65" width="42" height="16" fill="#efece4" />
+        <rect class="a5-bar" x="13" y="91" width="42" height="16" fill="#efece4" />
+        <rect id="a5-sq" x="65" y="39" width="42" height="42" fill="#d8ff00" />
+      </svg>
+      <div id="a5-word">batchbox</div>
+      <div id="a5-tag" class="sans">Batch, parallelize, and filter tool calls in one turn.</div>
+
+      <div id="a5-install" class="mono"><span id="a5-cmd"><b>$</b> curl -fsSL https://github.com/Jeecabs/batchbox/releases/latest/download/install.sh | sh</span></div>
+      <div id="a5-second" class="mono">
+        <span>Prebuilt macOS and Linux binaries</span>
+        <span>cargo binstall batchbox</span>
+      </div>
+
+      <div id="a5-rule"></div>
+      <div id="a5-agent" class="sans">Any MCP coding agent</div>
+      <div id="a5-repo" class="mono"><span>https://github.com/Jeecabs/batchbox</span></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      // local 0 = film 17.25; the card holds still from about film 19.6 to 22.0
+
+      tl.fromTo("#a5-stage", { opacity: 0 }, { opacity: 1, duration: 0.4, ease: "power2.inOut" }, 0.1);
+      tl.fromTo(".a5-bar", { x: -40, opacity: 0 },
+        { x: 0, opacity: 1, duration: 0.6, ease: "power3.out", stagger: 0.08 }, 0.2);
+      tl.fromTo("#a5-sq", { opacity: 0, scale: 1.25, transformOrigin: "50% 50%" },
+        { opacity: 1, scale: 1, duration: 0.5, ease: "expo.out" }, 0.62);
+      tl.fromTo("#a5-word", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.9, ease: "expo.out" }, 0.35);
+      tl.fromTo("#a5-tag", { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.7, ease: "power3.out" }, 0.7);
+      tl.fromTo("#a5-install", { clipPath: "inset(0% 100% 0% 0%)" },
+        { clipPath: "inset(0% 0% 0% 0%)", duration: 0.8, ease: "expo.out" }, 0.7);
+      tl.fromTo("#a5-cmd", { opacity: 0 }, { opacity: 1, duration: 0.4, ease: "power2.out" }, 0.8);
+      tl.fromTo("#a5-second", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.6, ease: "power3.out" }, 1.1);
+      tl.fromTo("#a5-rule", { scaleX: 0 }, { scaleX: 1, duration: 0.9, ease: "expo.out" }, 1.25);
+      tl.fromTo(["#a5-agent", "#a5-repo"], { opacity: 0, y: 8 },
+        { opacity: 1, y: 0, duration: 0.6, ease: "power3.out", stagger: 0.1 }, 1.45);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["act5-endcard"] = tl;
+    })();
+  </script>
+</template>

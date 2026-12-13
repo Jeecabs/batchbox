@@ -1,4 +1,4 @@
-//! codemode MCP server: one `codemode` tool that runs a JavaScript script in a QuickJS sandbox.
+//! batchbox MCP server: one `batchbox` tool that runs a JavaScript script in a QuickJS sandbox.
 //! Scripts call built-in tools and downstream MCP servers, and only their output reaches the model.
 
 mod sandbox;
@@ -58,7 +58,7 @@ fn parse_default_max_output_tokens(raw: Option<&str>) -> Result<usize, String> {
         .parse()
         .ok()
         .filter(|n| *n <= (1 << 53))
-        .ok_or_else(|| format!("CODEMODE_DEFAULT_MAX_OUTPUT_TOKENS must be a non-negative safe integer, got {raw:?}"))?;
+        .ok_or_else(|| format!("BATCHBOX_DEFAULT_MAX_OUTPUT_TOKENS must be a non-negative safe integer, got {raw:?}"))?;
     Ok(usize::try_from(n).unwrap_or(usize::MAX))
 }
 
@@ -201,17 +201,22 @@ async fn truncate(items: Vec<Item>, max_tokens: usize) -> Vec<Item> {
     }
     let spilled = format_for_spill(&combined);
     let chars = spilled.chars().count();
+    let images = items.into_iter().filter(|i| matches!(i, Item::Image { .. }));
+    // Whitespace-padded JSON can shrink below the budget once pretty-printed.
+    if chars <= budget {
+        return std::iter::once(Item::Text(spilled)).chain(images).collect();
+    }
     let (head_chars, tail_chars) = (budget / 2, budget - budget / 2);
     let head: String = spilled.chars().take(head_chars).collect();
-    let tail: String = spilled.chars().skip(chars - tail_chars).collect();
-    let removed = (chars - budget).div_ceil(CHARS_PER_TOKEN);
+    let tail: String = spilled.chars().skip(chars.saturating_sub(tail_chars)).collect();
+    let removed = chars.saturating_sub(budget).div_ceil(CHARS_PER_TOKEN);
     let mut text = format!(
         "Warning: truncated output (original token count: {})\nTotal output lines: {}\n\n{head}…{removed} tokens truncated…{tail}",
         chars.div_ceil(CHARS_PER_TOKEN),
         spilled.split('\n').count(),
     );
     let saved = async {
-        let (path, mut file) = tools::create_temp("codemode").await?;
+        let (path, mut file) = tools::create_temp("batchbox").await?;
         file.write_all(spilled.as_bytes()).await?;
         file.flush().await?;
         Ok::<_, std::io::Error>(path)
@@ -220,7 +225,6 @@ async fn truncate(items: Vec<Item>, max_tokens: usize) -> Vec<Item> {
         Ok(path) => format!("\n\n[Full output: {} (read with offset/limit)]", path.display()),
         Err(e) => format!("\n\n[Could not save the full output: {e}]"),
     };
-    let images = items.into_iter().filter(|i| matches!(i, Item::Image { .. }));
     std::iter::once(Item::Text(text)).chain(images).collect()
 }
 
@@ -395,7 +399,7 @@ impl ServerHandler for Server {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")))
             .with_instructions(
-                "codemode runs a JavaScript script that calls tools and returns only what the script outputs, so intermediate results never enter your context and many calls cost one round trip. \
+                "batchbox runs a JavaScript script that calls tools and returns only what the script outputs, so intermediate results never enter your context and many calls cost one round trip. \
                  Reach for it when a task needs several tool calls (run independent ones together with await Promise.allSettled([...])), a loop over many items, or one piece of a large result. \
                  For a single call whose full output you want, call the tool directly.",
             )
@@ -405,7 +409,7 @@ impl ServerHandler for Server {
         let schema = json!({"type": "object", "required": ["code"], "properties": {"code": {"type": "string",
             "description": "Raw JavaScript source. Top-level await and return work. May start with a `// @options: {\"max_output_tokens\": 1000}` line."}}});
         let Value::Object(schema) = schema else { unreachable!() };
-        let tools = ListToolsResult::with_all_items(vec![Tool::new("codemode", self.description(), schema)]);
+        let tools = ListToolsResult::with_all_items(vec![Tool::new("batchbox", self.description(), schema)]);
         // Protocol 2026-07-28 requires cache hints on list results; earlier versions must omit them.
         // Versions are dates, so string order is release order.
         let needs_hints = context.protocol_version().is_some_and(|v| v.to_string().as_str() >= "2026-07-28");
@@ -417,44 +421,203 @@ impl ServerHandler for Server {
     }
 
     async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
-        if request.name != "codemode" {
+        if request.name != "batchbox" {
             return Err(ErrorData::invalid_params(format!("Unknown tool {}", request.name), None));
         }
         let Some(code) = request.arguments.as_ref().and_then(|a| a.get("code")).and_then(Value::as_str) else {
-            return Ok(CallToolResult::error(vec![ContentBlock::text("codemode needs a `code` string")]).into());
+            return Ok(CallToolResult::error(vec![ContentBlock::text("batchbox needs a `code` string")]).into());
         };
         Ok(self.run(code, context).await.into())
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum CliAction {
+    Serve { config_path: Option<String> },
+    Check { config_path: Option<String> },
+    Help,
+    Version,
+}
+
+const HELP_TEXT: &str = "\
+batchbox — Sandboxed QuickJS MCP server for any MCP-compatible coding agent
+
+USAGE:
+  batchbox [OPTIONS] [CONFIG_PATH]
+
+ARGS:
+  [CONFIG_PATH]              Optional JSON file with `mcpServers` (standard .mcp.json / mcp_config.json format)
+
+OPTIONS:
+  -c, --config <PATH>        Path to downstream MCP servers JSON config
+      --check                Validate config, environment expansion, and env settings, then exit
+  -V, --version              Print version information
+  -h, --help                 Print help information
+
+ENVIRONMENT:
+  BATCHBOX_MCP_CONFIG                 Fallback config file path when no CLI path is passed
+  BATCHBOX_DEFAULT_MAX_OUTPUT_TOKENS  Default output budget in tokens (default: 10000)
+";
+
+fn parse_cli(args: impl IntoIterator<Item = String>) -> Result<CliAction, String> {
+    let mut check = false;
+    let mut config_path: Option<String> = None;
+    let mut positional_only = false;
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        if !positional_only {
+            match arg.as_str() {
+                "-h" | "--help" => return Ok(CliAction::Help),
+                "-V" | "--version" => return Ok(CliAction::Version),
+                "--check" => {
+                    check = true;
+                    continue;
+                }
+                "-c" | "--config" => {
+                    let path = iter.next().ok_or_else(|| format!("missing path after {arg}"))?;
+                    if config_path.replace(path).is_some() {
+                        return Err("config path specified more than once".into());
+                    }
+                    continue;
+                }
+                "--" => {
+                    positional_only = true;
+                    continue;
+                }
+                s if s.starts_with("--config=") => {
+                    let path = s.trim_start_matches("--config=");
+                    if path.is_empty() {
+                        return Err("missing path after --config=".into());
+                    }
+                    if config_path.replace(path.to_owned()).is_some() {
+                        return Err("config path specified more than once".into());
+                    }
+                    continue;
+                }
+                s if s.starts_with('-') && s != "-" => {
+                    return Err(format!("unknown option `{s}` (try `--help`)"));
+                }
+                _ => {}
+            }
+        }
+        if config_path.replace(arg).is_some() {
+            return Err("unexpected extra positional argument (try `--help`)".into());
+        }
+    }
+    Ok(if check { CliAction::Check { config_path } } else { CliAction::Serve { config_path } })
+}
+
+fn load_config(config_path: Option<&str>) -> Result<Value, String> {
+    let Some(path) = config_path else {
+        return Ok(json!({}));
+    };
+    let raw = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut config: Value = serde_json::from_str(&raw).map_err(|e| format!("{path}: invalid JSON: {e}"))?;
+    expand_env(&mut config).map_err(|e| format!("{path}: {e}"))?;
+    Ok(config)
+}
+
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = async {
+                if let Some(ref mut s) = sigterm {
+                    s.recv().await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
+            } => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Optional config path (positional arg or CODEMODE_MCP_CONFIG): `.mcp.json` or Antigravity
-    // `mcp_config.json` shape (`{ "mcpServers": { name: { command, args, env, cwd } | { url | serverUrl, headers } } }`).
-    let config_path = if std::env::var_os("CODEMODE_MCP_NESTED").is_some() {
-        None
-    } else {
-        std::env::args().nth(1).or_else(|| std::env::var("CODEMODE_MCP_CONFIG").ok().filter(|s| !s.is_empty()))
-    };
-    let config = match config_path {
-        Some(path) => {
-            let mut config = serde_json::from_str(&std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?)?;
-            expand_env(&mut config).map_err(|e| format!("{path}: {e}"))?;
-            config
+    let action = match parse_cli(std::env::args().skip(1)) {
+        Ok(action) => action,
+        Err(err) => {
+            eprintln!("batchbox: {err}");
+            std::process::exit(2);
         }
-        None => json!({}),
     };
-    let default_max_output_tokens = parse_default_max_output_tokens(std::env::var("CODEMODE_DEFAULT_MAX_OUTPUT_TOKENS").ok().as_deref())?;
-    tokio::task::spawn_blocking(tools::sweep_temp);
-    let server = Server {
-        registry: watch::Sender::new(Arc::new(Registry::new(&config))),
-        workspace: Default::default(),
-        store: Default::default(),
-        default_max_output_tokens,
-    };
-    let result = async { server.serve(rmcp::transport::stdio()).await?.waiting().await.map_err(Box::from) }.await;
-    tools::remove_temp();
-    result.map(|_| ())
+    match action {
+        CliAction::Help => {
+            print!("{HELP_TEXT}");
+            return Ok(());
+        }
+        CliAction::Version => {
+            println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        CliAction::Check { config_path } => {
+            let resolved = config_path.or_else(|| std::env::var("BATCHBOX_MCP_CONFIG").ok().filter(|s| !s.is_empty()));
+            let default_max_output_tokens = parse_default_max_output_tokens(std::env::var("BATCHBOX_DEFAULT_MAX_OUTPUT_TOKENS").ok().as_deref())?;
+            let config = load_config(resolved.as_deref())?;
+            let report = tools::inspect_config(&config)?;
+            println!("{} {} — configuration OK", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+            println!("  config: {}", resolved.as_deref().unwrap_or("(none — built-in tools only)"));
+            println!("  default_max_output_tokens: {default_max_output_tokens}");
+            println!("  downstream servers ({}): {}", report.active.len(), if report.active.is_empty() { "none".into() } else { report.active.join(", ") });
+            if !report.disabled.is_empty() {
+                println!("  skipped (disabled): {}", report.disabled.join(", "));
+            }
+            if !report.skipped_self.is_empty() {
+                println!("  skipped (self-reference): {}", report.skipped_self.join(", "));
+            }
+            if !report.unsupported_sse.is_empty() {
+                println!("  warning (unsupported SSE transport): {}", report.unsupported_sse.join(", "));
+            }
+            if !report.invalid.is_empty() {
+                for (name, reason) in &report.invalid {
+                    eprintln!("batchbox: invalid server `{name}`: {reason}");
+                }
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        CliAction::Serve { config_path } => {
+            // Optional config path (positional arg, --config, or BATCHBOX_MCP_CONFIG): `.mcp.json` or Antigravity
+            // `mcp_config.json` shape (`{ "mcpServers": { name: { command, args, env, cwd } | { url | serverUrl, headers } } }`).
+            let config_path = if std::env::var_os("BATCHBOX_NESTED").is_some() {
+                None
+            } else {
+                config_path.or_else(|| std::env::var("BATCHBOX_MCP_CONFIG").ok().filter(|s| !s.is_empty()))
+            };
+            let config = load_config(config_path.as_deref())?;
+            let default_max_output_tokens = parse_default_max_output_tokens(std::env::var("BATCHBOX_DEFAULT_MAX_OUTPUT_TOKENS").ok().as_deref())?;
+            tokio::task::spawn_blocking(tools::sweep_temp);
+            let server = Server {
+                registry: watch::Sender::new(Arc::new(Registry::new(&config))),
+                workspace: Default::default(),
+                store: Default::default(),
+                default_max_output_tokens,
+            };
+            let running = server.serve(rmcp::transport::stdio()).await?;
+            let cancel = running.cancellation_token();
+            let (sig_tx, mut sig_rx) = tokio::sync::oneshot::channel::<()>();
+            let signal_task = tokio::spawn(async move {
+                shutdown_signal().await;
+                let _ = sig_tx.send(());
+                cancel.cancel();
+            });
+            let result = running.waiting().await.map(|_| ()).map_err(|e| Box::new(e) as Box<dyn std::error::Error>);
+            signal_task.abort();
+            tools::remove_temp();
+            // `tokio::io::stdin()` reads on a blocking thread that stays parked until EOF, which
+            // would hang Tokio's runtime shutdown when SIGINT/SIGTERM arrives before stdin closes.
+            if sig_rx.try_recv().is_ok() {
+                std::process::exit(0);
+            }
+            result
+        }
+    }
 }
 
 #[cfg(test)]
@@ -607,7 +770,7 @@ mod tests {
 
     #[tokio::test]
     async fn failed_servers_are_waited_for_once_then_retry_in_the_background() {
-        let registry = Registry::new(&json!({"mcpServers": {"gone": {"command": "/nonexistent/codemode-test-server"}}}));
+        let registry = Registry::new(&json!({"mcpServers": {"gone": {"command": "/nonexistent/batchbox-test-server"}}}));
         let (connecting, due) = registry.start_due().expect("a never-tried server is due");
         assert!(connecting.has_awaited_connects(), "scripts wait for a first connect");
         assert!(connecting.start_due().is_none(), "a server already connecting is not started twice");
@@ -638,18 +801,18 @@ mod tests {
 
     #[test]
     fn config_strings_expand_env_vars_like_claude_code() {
-        let mut config = json!({"env": {"A": "${HOME}/x", "B": "${CODEMODE_TEST_UNSET:-fallback}", "C": ["${CODEMODE_TEST_UNSET:-}"]}});
+        let mut config = json!({"env": {"A": "${HOME}/x", "B": "${BATCHBOX_TEST_UNSET:-fallback}", "C": ["${BATCHBOX_TEST_UNSET:-}"]}});
         expand_env(&mut config).unwrap();
         assert_eq!(config, json!({"env": {"A": format!("{}/x", std::env::var("HOME").unwrap()), "B": "fallback", "C": [""]}}));
-        assert!(expand_env(&mut json!("${CODEMODE_TEST_UNSET}")).unwrap_err().contains("CODEMODE_TEST_UNSET"));
+        assert!(expand_env(&mut json!("${BATCHBOX_TEST_UNSET}")).unwrap_err().contains("BATCHBOX_TEST_UNSET"));
     }
 
     #[tokio::test]
     async fn antigravity_mcp_config_fields_and_self_guard_are_respected() {
         let config = json!({"mcpServers": {
             "off": {"command": "sleep", "args": ["60"], "disabled": true},
-            "self_bin": {"command": "/Users/test/.cargo/bin/codemode-mcp"},
-            "self_wrapper": {"command": "sh", "args": ["/tmp/scripts/codemode-mcp.sh"]},
+            "self_bin": {"command": "/Users/test/.cargo/bin/batchbox"},
+            "self_wrapper": {"command": "sh", "args": ["/tmp/scripts/batchbox.sh"]},
             "legacy": {"sseUrl": "http://127.0.0.1:9/sse"},
             "remote": {"serverUrl": "http://127.0.0.1:9/mcp"},
         }});
@@ -675,7 +838,7 @@ mod tests {
 
     #[tokio::test]
     async fn read_validates_slice_args_streams_lines_and_bash_supports_cwd() {
-        let (path, mut file) = tools::create_temp("codemode-read-test").await.unwrap();
+        let (path, mut file) = tools::create_temp("batchbox-read-test").await.unwrap();
         file.write_all(b"line1\nline2\nline3\nline4\n").await.unwrap();
         file.flush().await.unwrap();
         let path_json = serde_json::to_string(&path).unwrap();
@@ -713,5 +876,56 @@ mod tests {
         let call = |name: &str, status| sandbox::Call::new(name, status);
         let calls = [call("bash", Status::Ok), call("bash", Status::Cancelled), call("read", Status::Error), call("bash", Status::Cancelled)];
         assert!(summarize_calls(&calls).contains("bash (ok), bash (cancelled) ×2, read (error)\nCancelled calls were still running"));
+    }
+
+    #[tokio::test]
+    async fn truncation_handles_whitespace_padded_json_that_shrinks_below_budget() {
+        let padded = format!("{}[1, 2]{}", " ".repeat(200), " ".repeat(200));
+        let items = truncate(vec![Item::Text(padded), Item::Image { data: "x".into(), mime: "image/png".into() }], 10).await;
+        assert!(matches!(&items[..], [Item::Text(t), Item::Image { .. }] if t == "[\n  1,\n  2\n]"));
+    }
+
+    #[test]
+    fn cli_parsing_handles_flags_config_and_errors() {
+        let s = |xs: &[&str]| xs.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
+        assert_eq!(parse_cli(s(&[])).unwrap(), CliAction::Serve { config_path: None });
+        assert_eq!(parse_cli(s(&["--help"])).unwrap(), CliAction::Help);
+        assert_eq!(parse_cli(s(&["-V"])).unwrap(), CliAction::Version);
+        assert_eq!(parse_cli(s(&["servers.json"])).unwrap(), CliAction::Serve { config_path: Some("servers.json".into()) });
+        assert_eq!(parse_cli(s(&["--check", "-c", "a.json"])).unwrap(), CliAction::Check { config_path: Some("a.json".into()) });
+        assert_eq!(parse_cli(s(&["--config=b.json", "--check"])).unwrap(), CliAction::Check { config_path: Some("b.json".into()) });
+        assert_eq!(parse_cli(s(&["--", "-weird.json"])).unwrap(), CliAction::Serve { config_path: Some("-weird.json".into()) });
+        assert!(parse_cli(s(&["--unknown"])).unwrap_err().contains("unknown option"));
+        assert!(parse_cli(s(&["a.json", "b.json"])).unwrap_err().contains("extra positional"));
+    }
+
+    #[tokio::test]
+    async fn edit_is_atomic_preserves_permissions_and_follows_symlinks() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = std::env::temp_dir().join(format!("batchbox-edit-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("script.sh");
+        let link = dir.join("link.sh");
+        std::fs::write(&target, "#!/bin/sh\necho old\n").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+        symlink(&target, &link).unwrap();
+
+        let code = format!(
+            r#"return await tools.edit({{ path: {}, old_string: "old", new_string: "new" }})"#,
+            serde_json::to_string(&link).unwrap()
+        );
+        let outcome = run(&code, Some(5000)).await;
+        assert!(outcome.result.is_ok(), "{:?}", outcome.result.err());
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "#!/bin/sh\necho new\n");
+        assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o755);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn returned_values_enforce_output_limit() {
+        let outcome = run(r#"return "x".repeat(65 * 1024 * 1024)"#, None).await;
+        assert!(outcome.result.err().unwrap().contains("output passed 64 MiB"));
     }
 }

@@ -1,18 +1,29 @@
 [package]
-name = "codemode-mcp"
+name = "batchbox"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.98"
-description = "MCP server that runs JavaScript scripts which call tools, for Claude Code and Antigravity"
+description = "MCP server that runs sandboxed JavaScript scripts to batch, parallelize, and filter tool calls for any MCP coding agent"
 authors = ["Lachlan Jacobs"]
 license = "MIT"
+readme = "README.md"
+repository = "https://github.com/Jeecabs/batchbox"
+homepage = "https://github.com/Jeecabs/batchbox"
+keywords = ["mcp", "ai-agents", "quickjs", "sandbox", "orchestration"]
+categories = ["command-line-utilities", "development-tools"]
+exclude = ["/assets/*.mp4", "/assets/*-poster.png", "/video", "/.github"]
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }{ archive-suffix }"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
 
 [dependencies]
 libc = "0.2.189"
 rmcp = { version = "3.5", default-features = false, features = ["server", "client", "transport-io", "transport-streamable-http-client-reqwest", "reqwest"] }
 rquickjs = "0.14"
 serde_json = "1.0.151"
-tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "process", "io-util", "io-std", "sync", "time", "fs"] }
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "process", "io-util", "io-std", "sync", "time", "fs", "signal"] }
 
 [lints.clippy]
 # Every unsafe block says why it is sound, so the next change to it can check that still holds.

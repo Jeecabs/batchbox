@@ -138,7 +138,7 @@ impl Connection {
         let link = match connected.unwrap_or_else(|_| Err("timed out after 30 seconds".into())) {
             Ok((client, tools)) => Link::Connected(client, tools),
             Err(error) => {
-                eprintln!("codemode: {name}: {error}");
+                eprintln!("batchbox: {name}: {error}");
                 Link::Failed { error, at: Instant::now() }
             }
         };
@@ -268,8 +268,54 @@ impl Registry {
     }
 }
 
-/// Whether a downstream server entry points back to `codemode-mcp` itself, so passing a client's
-/// own `mcp_config.json` (which contains codemode) cannot recurse into itself.
+/// Validation summary of an `mcpServers` config file, used by `--check`.
+pub struct ConfigReport {
+    pub active: Vec<String>,
+    pub disabled: Vec<String>,
+    pub skipped_self: Vec<String>,
+    pub unsupported_sse: Vec<String>,
+    pub invalid: Vec<(String, String)>,
+}
+
+/// Inspect a parsed config JSON without connecting to any downstream server.
+pub fn inspect_config(config: &Value) -> Result<ConfigReport, String> {
+    let mut report = ConfigReport { active: vec![], disabled: vec![], skipped_self: vec![], unsupported_sse: vec![], invalid: vec![] };
+    let Some(servers_val) = config.get("mcpServers") else {
+        return Ok(report);
+    };
+    let Some(servers) = servers_val.as_object() else {
+        return Err("`mcpServers` must be a JSON object".into());
+    };
+    for (name, entry) in servers {
+        if !entry.is_object() {
+            report.invalid.push((name.clone(), "server entry must be a JSON object".into()));
+            continue;
+        }
+        if entry.get("disabled").and_then(Value::as_bool) == Some(true) {
+            report.disabled.push(name.clone());
+            continue;
+        }
+        if is_self_server(entry) {
+            report.skipped_self.push(name.clone());
+            continue;
+        }
+        if entry.get("type").and_then(Value::as_str) == Some("sse") || entry.get("sseUrl").is_some() {
+            report.unsupported_sse.push(name.clone());
+            continue;
+        }
+        let has_url = entry.get("url").or_else(|| entry.get("serverUrl")).and_then(Value::as_str).is_some_and(|s| !s.is_empty());
+        let has_cmd = entry.get("command").and_then(Value::as_str).is_some_and(|s| !s.is_empty());
+        if !has_url && !has_cmd {
+            report.invalid.push((name.clone(), "needs a non-empty `command` or `url`/`serverUrl`".into()));
+            continue;
+        }
+        report.active.push(name.clone());
+    }
+    Ok(report)
+}
+
+/// Whether a downstream server entry points back to `batchbox` itself, so passing a client's
+/// own `mcp_config.json` (which contains batchbox) cannot recurse into itself.
 fn is_self_server(server: &Value) -> bool {
     if server.get("url").or_else(|| server.get("serverUrl")).is_some() {
         return false;
@@ -278,7 +324,7 @@ fn is_self_server(server: &Value) -> bool {
     fn basename(p: &str) -> Option<&str> {
         std::path::Path::new(p).file_name().and_then(|n| n.to_str())
     }
-    if basename(command) == Some("codemode-mcp") {
+    if basename(command) == Some("batchbox") {
         return true;
     }
     if let (Ok(cmd_path), Ok(self_path)) = (std::fs::canonicalize(command), std::env::current_exe().and_then(std::fs::canonicalize))
@@ -292,7 +338,7 @@ fn is_self_server(server: &Value) -> bool {
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .any(|arg| matches!(basename(arg), Some("codemode-mcp" | "codemode-mcp.sh")))
+        .any(|arg| matches!(basename(arg), Some("batchbox" | "batchbox.sh")))
 }
 
 /// Apply Antigravity's `enabledTools` allowlist and `disabledTools` denylist when present.
@@ -370,7 +416,7 @@ async fn connect(server: &Value) -> Result<(Client, Vec<rmcp::model::Tool>), Str
             cmd.current_dir(cwd);
         }
         cmd.envs(strings("env"))
-            .env("CODEMODE_MCP_NESTED", "1")
+            .env("BATCHBOX_NESTED", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -485,17 +531,22 @@ pub fn temp_path(prefix: &str) -> std::io::Result<PathBuf> {
     Ok(dir.join(format!("{prefix}-{nanos:x}-{seq:x}.txt")))
 }
 
-/// Create a brand-new temp file (`O_EXCL`), guaranteeing concurrent spills never overwrite each other.
+/// Create a brand-new private temp file (`O_EXCL`, mode `0600`), guaranteeing concurrent spills
+/// never overwrite each other.
 pub async fn create_temp(prefix: &str) -> std::io::Result<(PathBuf, tokio::fs::File)> {
     let path = temp_path(prefix)?;
-    let file = tokio::fs::OpenOptions::new().write(true).create_new(true).open(&path).await?;
+    let mut opts = tokio::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    let file = opts.open(&path).await?;
     Ok((path, file))
 }
 
 /// A process's directory for spilled output. The model may read those files later in the session,
 /// so they are removed only when the process exits (`remove_temp`) or is found dead (`sweep_temp`).
 fn temp_dir(pid: u32) -> PathBuf {
-    std::env::temp_dir().join(format!("codemode-{pid}"))
+    std::env::temp_dir().join(format!("batchbox-{pid}"))
 }
 
 pub fn remove_temp() {
@@ -507,7 +558,9 @@ pub fn sweep_temp() {
     let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let Some(pid) = name.to_str().and_then(|n| n.strip_prefix("codemode-")).and_then(|p| p.parse::<u32>().ok()) else { continue };
+        let Some(pid) = name.to_str().and_then(|n| n.strip_prefix("batchbox-")).and_then(|p| p.parse::<u32>().ok()).filter(|&p| p > 0) else {
+            continue;
+        };
         let Ok(raw) = libc::pid_t::try_from(pid) else { continue };
         // SAFETY: signal 0 sends nothing; it only checks that the process exists.
         let alive = unsafe { libc::kill(raw, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
@@ -543,7 +596,7 @@ impl Output {
                 self.spilled += room;
             }
             None if self.kept.len() > BASH_OUTPUT_LIMIT => {
-                let (path, mut file) = create_temp("codemode-bash").await?;
+                let (path, mut file) = create_temp("batchbox-bash").await?;
                 file.write_all(&self.kept).await?;
                 self.spilled = self.kept.len();
                 self.head = self.kept[..half].to_vec();
@@ -629,11 +682,14 @@ async fn bash(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<Value, St
     };
     let started = Instant::now();
     let mut cmd = tokio::process::Command::new("bash");
-    cmd.arg("-c").arg(format!("exec 2>&1; {command}")).stdin(Stdio::null()).stdout(Stdio::piped()).process_group(0);
-    if let Some(dir) = run_dir {
+    cmd.arg("-c").arg(format!("exec 2>&1; {command}")).stdin(Stdio::null()).stdout(Stdio::piped()).process_group(0).kill_on_drop(true);
+    if let Some(ref dir) = run_dir {
         cmd.current_dir(dir);
     }
-    let mut child = cmd.spawn().map_err(|e| format!("failed to start bash: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| match &run_dir {
+        Some(dir) => format!("failed to start bash in {}: {e}", dir.display()),
+        None => format!("failed to start bash: {e}"),
+    })?;
     let mut group = KillGroup(child.id());
     let mut stdout = child.stdout.take().ok_or("no stdout")?;
     let run = async {
@@ -646,11 +702,20 @@ async fn bash(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<Value, St
                     n => output.push(&buf[..n]).await.map_err(|e| e.to_string())?,
                 },
                 status = child.wait() => {
-                    // Background jobs can keep stdout open after bash exits, so take only what is
-                    // already in the pipe instead of waiting for EOF.
-                    let drain = tokio::time::Instant::now() + Duration::from_millis(100);
-                    while let Ok(Ok(n @ 1..)) = tokio::time::timeout_at(drain, stdout.read(&mut buf)).await {
-                        output.push(&buf[..n]).await.map_err(|e| e.to_string())?;
+                    // Background jobs can keep stdout open after bash exits: keep draining while
+                    // bytes arrive (up to a 100 ms idle gap, capped at 5 s total so a noisy
+                    // background job cannot hold the call open forever).
+                    let max_drain = tokio::time::Instant::now() + Duration::from_secs(5);
+                    loop {
+                        let remaining = max_drain.saturating_duration_since(tokio::time::Instant::now());
+                        if remaining.is_zero() {
+                            break;
+                        }
+                        let wait = remaining.min(Duration::from_millis(100));
+                        match tokio::time::timeout(wait, stdout.read(&mut buf)).await {
+                            Ok(Ok(n @ 1..)) => output.push(&buf[..n]).await.map_err(|e| e.to_string())?,
+                            _ => break,
+                        }
                     }
                     break status;
                 }
@@ -808,6 +873,38 @@ async fn edit(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<String, S
         n if n > 1 && !replace_all => return Err(format!("old_string matches {n} times in {path}; add context or set replace_all")),
         _ => {}
     }
-    tokio::fs::write(resolve_path(cwd, path), text.replace(old, new)).await.map_err(|e| format!("{path}: {e}"))?;
+    let updated = text.replace(old, new);
+    let resolved = resolve_path(cwd, path);
+    // Resolve symlinks so an atomic rename updates the target file instead of replacing the link.
+    let target = tokio::fs::canonicalize(&resolved).await.unwrap_or(resolved);
+    let perms = tokio::fs::metadata(&target).await.ok().map(|m| m.permissions());
+    atomic_write(&target, updated.as_bytes(), perms).await.map_err(|e| format!("{path}: {e}"))?;
     Ok(format!("Edited {path} ({count} replacement{})", if count == 1 { "" } else { "s" }))
+}
+
+/// Write `bytes` to a sibling temp file and rename over `target` so cancellation mid-write cannot
+/// leave an edited file truncated.
+async fn atomic_write(target: &Path, bytes: &[u8], perms: Option<std::fs::Permissions>) -> std::io::Result<()> {
+    let parent = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let seq = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".batchbox-edit-{}-{seq:x}.tmp", std::process::id()));
+    let write_res = async {
+        let mut opts = tokio::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        let mut file = opts.open(&tmp).await?;
+        file.write_all(bytes).await?;
+        file.flush().await?;
+        drop(file);
+        if let Some(perms) = perms {
+            tokio::fs::set_permissions(&tmp, perms).await?;
+        }
+        tokio::fs::rename(&tmp, target).await
+    }
+    .await;
+    if write_res.is_err() {
+        let _ = tokio::fs::remove_file(&tmp).await;
+    }
+    write_res
 }

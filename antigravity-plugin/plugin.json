@@ -1,18 +1,18 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
-  "name": "codemode",
-  "displayName": "Codemode",
+  "name": "batchbox",
+  "displayName": "Batchbox",
   "version": "0.1.0",
   "description": "Run sandboxed JavaScript scripts to batch, parallelize, and filter tool and MCP calls in a single turn.",
   "logo": "assets/logo.png",
   "suggestedPrompts": [
-    "Use codemode to find the 10 largest source files in this repo",
-    "Run parallel checks across packages with codemode and report only failures",
-    "Inspect the tools and MCP servers currently available in codemode"
+    "Use batchbox to find the 10 largest source files in this repo",
+    "Run parallel checks across packages with batchbox and report only failures",
+    "Inspect the tools and MCP servers currently available in batchbox"
   ],
   "author": {
     "name": "Lachlan Jacobs"
   },
   "license": "MIT",
-  "keywords": ["codemode", "mcp", "javascript", "sandbox", "orchestration"]
+  "keywords": ["batchbox", "mcp", "javascript", "sandbox", "orchestration"]
 }

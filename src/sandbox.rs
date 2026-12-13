@@ -65,7 +65,7 @@ impl Call {
 /// One script run: the source without its options line, and what it runs against.
 pub struct Script {
     pub code: String,
-    /// When the codemode call began. `timeout` counts from here, so time spent waiting on servers
+    /// When the batchbox call began. `timeout` counts from here, so time spent waiting on servers
     /// to connect comes out of the script's budget.
     pub started: Instant,
     pub timeout: Option<Duration>,
@@ -206,6 +206,13 @@ fn execute(script: &Script, stop: &Arc<AtomicBool>, tx: mpsc::Sender<Msg>, rx: m
                     "text" => state.items.push(Item::Text(a.unwrap_or_default())),
                     "image" => state.items.push(Item::Image { data: a.unwrap_or_default(), mime: b.unwrap_or_default() }),
                     "done" if a.as_deref() == Some("1") => {
+                        if let Some(ref value) = b {
+                            state.output_bytes = state.output_bytes.saturating_add(value.len());
+                            if state.output_bytes > OUTPUT_LIMIT {
+                                state.done = Some(Err("RangeError: Script output passed 64 MiB. Filter or summarize it in the script, or save it with tools.write".into()));
+                                return Ok(());
+                            }
+                        }
                         // Entries are [key, json] to set a key and [key] to delete it.
                         let writes: Vec<Vec<String>> = c.and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default();
                         let writes = writes.into_iter().filter_map(|w| Some((w.first()?.clone(), w.get(1).cloned())));
@@ -220,7 +227,7 @@ fn execute(script: &Script, stop: &Arc<AtomicBool>, tx: mpsc::Sender<Msg>, rx: m
         };
         let setup = (|| -> rquickjs::Result<(Function, Function, Function)> {
             let bridge = bridge?;
-            let factory: Function = ctx.eval_with_options(PRELUDE, options("codemode-prelude.js"))?;
+            let factory: Function = ctx.eval_with_options(PRELUDE, options("batchbox-prelude.js"))?;
             let api: Object = factory.call((bridge, registry.tools_json.as_str(), registry.namespaces_json.as_str(), json!(store).to_string()))?;
             Ok((api.get("settle")?, api.get("run")?, api.get("stalled")?))
         })();
@@ -238,7 +245,7 @@ fn execute(script: &Script, stop: &Arc<AtomicBool>, tx: mpsc::Sender<Msg>, rx: m
         };
 
         // The prefix shares the script's first line, so reported line numbers match the script.
-        match ctx.eval_with_options::<Function, _>(format!("(async (tools, console) => {{{code}\n}})"), options("codemode.js")) {
+        match ctx.eval_with_options::<Function, _>(format!("(async (tools, console) => {{{code}\n}})"), options("batchbox.js")) {
             Ok(script) => {
                 if run.call::<_, ()>((script,)).is_err() {
                     return Err(engine_failure(&ctx));
@@ -357,7 +364,7 @@ fn exception_text(ctx: &Ctx) -> String {
         return OUT_OF_MEMORY.into();
     }
     let head = if message.is_empty() { name } else { format!("{name}: {message}") };
-    let frames = stack.lines().filter(|line| !line.trim().is_empty() && !line.contains("codemode-prelude.js"));
+    let frames = stack.lines().filter(|line| !line.trim().is_empty() && !line.contains("batchbox-prelude.js"));
     std::iter::once(head.as_str()).chain(frames).collect::<Vec<_>>().join("\n")
 }
 

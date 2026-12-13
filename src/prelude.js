@@ -29,7 +29,7 @@
 		const head = error.message ? error.name + ": " + error.message : String(error.name);
 		const frames =
 			typeof error.stack === "string"
-				? error.stack.split("\n").filter((line) => line.trim() && !line.includes("codemode-prelude.js"))
+				? error.stack.split("\n").filter((line) => line.trim() && !line.includes("batchbox-prelude.js"))
 				: [];
 		return [head, ...frames].join("\n");
 	}

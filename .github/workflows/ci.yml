@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Test & Lint (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Unit & integration tests
+        run: cargo test --locked
+
+      - name: Verify crate packaging
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo package --list --locked
+
+      - name: Validate shell scripts and Antigravity plugin JSON
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sh -n install.sh
+          sh -n antigravity-plugin/scripts/batchbox.sh
+          python3 -c '
+          import json, pathlib
+          for p in ["antigravity-plugin/plugin.json", "antigravity-plugin/mcp_config.json"]:
+              data = json.loads(pathlib.Path(p).read_text())
+              assert isinstance(data, dict), p
+          print("Plugin JSON valid")
+          '
