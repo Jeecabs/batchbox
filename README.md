@@ -10,7 +10,7 @@ Single-tool QuickJS MCP server for any MCP-compatible coding agent. Batch tool c
 - **Filtered:** parse, grep, and summarise inside a sealed QuickJS VM so noisy output stays out of context.
 - **On demand:** put downstream stdio or streamable HTTP MCP servers behind one tool and discover them with `searchTools()`.
 
-[Watch the launch film](assets/batchbox-showcase.mp4) (HyperFrames source in [video/](video/)).
+![One agent call into batchbox fans out to shell, files and MCP servers in parallel, filters the noise, and returns one answer](assets/batchbox-explainer.jpg)
 
 ## Install
 
