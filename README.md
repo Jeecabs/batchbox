@@ -1,16 +1,10 @@
-# batchbox
+# <img src="assets/batchbox-mark.png" alt="" width="40" align="top"> batchbox
 
-<p align="center">
-  <img src="assets/batchbox-mark.png" alt="batchbox mark" width="128">
-</p>
+An MCP server that lets your coding agent run tools in parallel and filter their output in one call.
 
-Single-tool QuickJS MCP server for any MCP-compatible coding agent. Batch tool calls in parallel, filter raw output inside a fresh sandbox, and return only the answer.
+![The agent calls batchbox once. Shell commands, file reads and MCP calls run in parallel. One filtered result goes back to the agent.](assets/batchbox-explainer.svg)
 
-- **Parallel:** run shell, file, and MCP calls together in one script instead of stalling one turn at a time.
-- **Filtered:** parse, grep, and summarise inside a sealed QuickJS VM so noisy output stays out of context.
-- **On demand:** put downstream stdio or streamable HTTP MCP servers behind one tool and discover them with `searchTools()`.
-
-![One agent call into batchbox fans out to shell, files and MCP servers in parallel, filters the noise, and returns one answer](assets/batchbox-explainer.jpg)
+The `batchbox` tool runs JavaScript in a fresh QuickJS sandbox. The [example script](#example) reads every tracked Rust file and returns just the paths and line counts of the five longest.
 
 ## Install
 
@@ -36,7 +30,7 @@ batchbox --check ~/.config/batchbox/servers.json
 
 ## Setup
 
-Add `batchbox` to your agent's `mcpServers` config (pass a downstream `servers.json` path or set `BATCHBOX_MCP_CONFIG`):
+Add `batchbox` to your agent’s `mcpServers` config. Omit `args` if you only need shell and file tools.
 
 ```json
 {
@@ -49,17 +43,43 @@ Add `batchbox` to your agent's `mcpServers` config (pass a downstream `servers.j
 }
 ```
 
-Downstream `servers.json` uses standard `mcpServers` entries (stdio `command`/`args`/`env`/`cwd` or streamable HTTP `url`/`headers`, with `${VAR}` / `${VAR:-default}` expansion, `disabled`, and `enabledTools`/`disabledTools` filters). Servers connect lazily on the first script.
+To connect other MCP servers, add their `mcpServers` entries to `servers.json`. Pass its path in `args` or set `BATCHBOX_MCP_CONFIG`. Servers connect when the first script runs. Your agent can find their tools with `searchTools()`.
+
+| Transport | Settings |
+| --- | --- |
+| stdio | `command`, `args`, `env`, `cwd` |
+| Streamable HTTP | `url`, `headers` |
+
+Both support `${VAR}` and `${VAR:-default}` expansion. Use `disabled` to skip a server or `enabledTools` and `disabledTools` to filter its tools.
 
 For Antigravity, see the bundled plugin in [antigravity-plugin/](antigravity-plugin/README.md).
 
 ## Example
 
+Find the five longest Rust files in a Git repository.
+
 ```js
 // @options: {"max_output_tokens": 2000}
-const files = (await tools.bash({ command: "git ls-files '*.rs'" })).output.trim().split("\n");
-const sizes = await Promise.all(files.map(async (path) => ({ path, lines: (await tools.read({ path })).split("\n").length })));
-return sizes.sort((a, b) => b.lines - a.lines).slice(0, 5);
+const { output } = await tools.bash({
+  command: "git ls-files -z '*.rs'",
+});
+const paths = output
+  .split("\0")
+  .filter(Boolean);
+
+async function countLines(path) {
+  const file = await tools.read({ path });
+  const lines = file.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  return { path, lines: lines.length };
+}
+
+const files = await Promise.all(
+  paths.map(countLines)
+);
+return files
+  .sort((a, b) => b.lines - a.lines)
+  .slice(0, 5);
 ```
 
 ## Reference
