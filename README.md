@@ -14,22 +14,27 @@ Prebuilt macOS and Linux binaries (`arm64`, `x86_64`) are published on [GitHub R
 curl -fsSL https://github.com/Jeecabs/batchbox/releases/latest/download/install.sh | sh
 ```
 
-Or build from source with Rust 1.98+:
+Or build from [crates.io](https://crates.io/crates/batchbox) with Rust 1.98+ on macOS or Linux:
 
 ```sh
-cargo install --locked --git https://github.com/Jeecabs/batchbox --tag v0.2.0 batchbox
+cargo install batchbox
 ```
 
-Check your install and optional downstream server config:
+Check the executable your shell finds:
 
 ```sh
+command -v batchbox
 batchbox --version
-batchbox --check ~/.config/batchbox/servers.json
+batchbox --check
 ```
 
 ## Updates and rollback
 
-Repeat the install command above to update to the latest release. The installer checks the archive checksum and runs the new binary before replacing `~/.local/bin/batchbox`. A failed download or incompatible binary leaves your current copy intact. Your MCP configuration stays in place.
+Repeat the command you originally used to update. Your MCP configuration stays in place.
+
+**Cargo** installs to `~/.cargo/bin` by default. Run `cargo install batchbox` to update or `cargo install batchbox --version 0.2.0` to select a specific published version.
+
+**The prebuilt installer** checks the archive checksum and runs the new binary before replacing `~/.local/bin/batchbox`. A failed download or incompatible binary leaves your current copy intact.
 
 To pin a version or roll back, set `BATCHBOX_VERSION` on the shell running the installer. If you used a custom directory, pass the same `BATCHBOX_INSTALL_DIR` each time.
 
@@ -37,7 +42,7 @@ To pin a version or roll back, set `BATCHBOX_VERSION` on the shell running the i
 curl -fsSL https://github.com/Jeecabs/batchbox/releases/latest/download/install.sh | BATCHBOX_VERSION=v0.1.0 sh
 ```
 
-For Cargo installs, repeat the source command with the desired release tag. Use one install method per location. Check `command -v batchbox` and `batchbox --version` against your agent’s configured executable, especially if you have multiple copies. Restart the Batchbox MCP server or reopen the agent. Running sessions keep the old version until they restart.
+Check `command -v batchbox` against your agent’s configured executable, especially if you have multiple copies. Restart the Batchbox MCP server or reopen the agent. Running sessions keep the old version until they restart.
 
 ## Setup
 
@@ -54,7 +59,7 @@ Add `batchbox` to your agent’s `mcpServers` config. Omit `args` if you only ne
 }
 ```
 
-To connect other MCP servers, add their `mcpServers` entries to `servers.json`. Pass its path in `args` or set `BATCHBOX_MCP_CONFIG`. Servers connect when the first script runs. Your agent can find their tools with `searchTools()`.
+To connect other MCP servers, add their `mcpServers` entries to `servers.json`. Validate the file with `batchbox --check /path/to/servers.json`. Pass its path in `args` or set `BATCHBOX_MCP_CONFIG`. Servers connect when the first script runs. Your agent can find their tools with `searchTools()`.
 
 | Transport | Settings |
 | --- | --- |

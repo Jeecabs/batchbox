@@ -10,7 +10,9 @@ Install the `batchbox` binary (prebuilt binaries for macOS and Linux are availab
 curl -fsSL https://github.com/Jeecabs/batchbox/releases/latest/download/install.sh | sh
 ```
 
-To update, repeat the same install command and restart Antigravity. The plugin launches a separate binary. Set `BATCHBOX_BIN` to its absolute path if you have multiple copies. See [updates and rollback](../README.md#updates-and-rollback) for source installs and version pinning.
+Alternatively, run `cargo install batchbox` with Rust 1.98+ on macOS or Linux to build from [crates.io](https://crates.io/crates/batchbox).
+
+To update, repeat the same install command and restart Antigravity. The plugin launches a separate binary. Set `BATCHBOX_BIN` to its absolute path if you have multiple copies. See [updates and rollback](../README.md#updates-and-rollback) for version pinning.
 
 ## Install
 
