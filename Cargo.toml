@@ -8,10 +8,10 @@ authors = ["Lachlan Jacobs"]
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/Jeecabs/batchbox"
-homepage = "https://github.com/Jeecabs/batchbox"
+homepage = "https://jeecabs.github.io/batchbox/"
 keywords = ["mcp", "ai-agents", "quickjs", "sandbox", "orchestration"]
 categories = ["command-line-utilities", "development-tools"]
-exclude = ["/assets/*.mp4", "/assets/*-poster.png", "/video", "/.github"]
+exclude = ["/assets/*.mp4", "/assets/*-poster.png", "/video", "/.github", "/index.html", "/site"]
 
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }{ archive-suffix }"

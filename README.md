@@ -4,7 +4,7 @@ An MCP server that lets your coding agent run tools in parallel and filter their
 
 ![The agent calls batchbox once. Shell commands, file reads and MCP calls run in parallel. One filtered result goes back to the agent.](assets/batchbox-explainer.svg)
 
-The `batchbox` tool runs JavaScript in a fresh QuickJS sandbox. The [example script](#example) reads every tracked Rust file and returns just the paths and line counts of the five longest.
+The `batchbox` tool runs JavaScript in a fresh QuickJS sandbox. [Watch the demo and try the interactive example](https://jeecabs.github.io/batchbox/), or see the [full script](#example) below.
 
 ## Install
 

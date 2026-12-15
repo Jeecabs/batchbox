@@ -1,0 +1,357 @@
+@font-face {
+  font-family: Ortica;
+  src: url(../video/assets/fonts/ortica-linear-regular.woff2) format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: Apfel;
+  src: url(../video/assets/fonts/apfel-grotezk-mittel.woff2) format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: Martian;
+  src: url(../video/assets/fonts/martian-mono-nr-rg.woff2) format("woff2");
+  font-display: swap;
+}
+
+:root {
+  --ink: #0b0b0a;
+  --bone: #efece4;
+  --volt: #d8ff00;
+  --grey: #b5b4ab;
+  --line: #373733;
+  --gutter: 5vw;
+  --serif: Ortica, "Times New Roman", serif;
+  --mono: Martian, ui-monospace, monospace;
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  color: var(--bone);
+  background: var(--ink);
+  font: 100%/1.35 Apfel, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+* { box-sizing: border-box }
+body, h1, h2, h3, p, pre, ol { margin: 0 }
+h1, h2, h3, strong, b { font-weight: 400 }
+a { color: inherit; text-underline-offset: .18em }
+button {
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+button:disabled { opacity: .3; cursor: default }
+:focus-visible { outline: 2px solid currentColor; outline-offset: 5px }
+::selection { background: var(--volt); color: var(--ink) }
+svg { display: block; flex: none }
+.symbols { position: absolute; width: 0; height: 0 }
+.page-width { margin-inline: var(--gutter) }
+.masthead, footer, nav, .brand, nav a, footer a, .inline, .actions, .actions a {
+  display: flex;
+  align-items: center;
+  text-decoration: none;
+}
+.masthead, footer {
+  justify-content: space-between;
+  font-size: clamp(1rem, 1.25vw, 1.4rem);
+}
+.masthead {
+  min-height: max(80px, 6.45vw);
+  border-bottom: 1px solid var(--line);
+}
+.brand {
+  gap: .32em;
+  margin-right: auto;
+  font: 400 clamp(2rem, 2.65vw, 3.75rem)/1 var(--serif);
+  letter-spacing: -.045em;
+  padding-bottom: .08em;
+}
+.brand svg { width: .83em; height: .83em; margin-top: .07em }
+nav, footer { gap: 2.8vw }
+nav a, footer a, .inline { min-height: 44px }
+.external { width: .86em; height: .86em; margin-left: .28em }
+.github { position: relative; padding-left: 2.8vw }
+.github::before { content: ""; position: absolute; left: 0; height: 1.25em; border-left: 1px solid var(--line) }
+.github svg:first-child { width: 1.2em; height: 1.2em; margin-right: .5em }
+
+.hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: 48% 52%;
+  align-items: center;
+  padding-block: 2.25vw 3vw;
+  min-height: min(89svh, 58vw);
+}
+.intro { z-index: 1 }
+h1, h2 {
+  font-family: var(--serif);
+  letter-spacing: -.052em;
+  word-spacing: .044em;
+  line-height: .972;
+  margin-left: -.035em;
+}
+h1 { font-size: 8.05vw }
+h1 span { color: var(--volt) }
+.intro p {
+  margin-top: 2.35vw;
+  width: min(21em, 88%);
+  font-size: clamp(1.2rem, 1.68vw, 2.75rem);
+  color: #cbc9c1;
+  letter-spacing: -.018em;
+  text-wrap: balance;
+}
+.actions {
+  margin-top: 2.6vw;
+  gap: 2.4vw;
+  font-size: clamp(1rem, 1.35vw, 1.9rem);
+}
+.actions a { justify-content: center; height: 3.1em }
+.primary { background: var(--volt); color: var(--ink); padding-inline: 1.3em; gap: 1.2em }
+.primary:focus-visible { outline-color: var(--volt) }
+.primary svg { width: 1.18em; height: 1.18em }
+.watch { gap: .6em }
+.watch svg { width: 1.5em; height: 1.5em }
+.watch span { font: .66em var(--mono); color: var(--grey) }
+.illustration {
+  position: relative;
+  margin-inline: -3.6vw calc(-1 * var(--gutter));
+  overflow: clip;
+}
+.illustration::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle, #696961 1px, transparent 1.2px) 50% 50% / max(14px, 1.3vw) max(14px, 1.3vw);
+  mask-image: radial-gradient(ellipse, #000 18%, #0008 56%, transparent 74%);
+}
+.machine { width: 100%; position: relative; overflow: visible }
+.machine .guides {
+  color: #727268;
+  mask-image: linear-gradient(90deg, transparent, black 13%, black 88%, transparent),
+              linear-gradient(0deg, transparent, black 6%, black 94%, transparent);
+  mask-composite: intersect;
+}
+.machine .leads { color: #77776e }
+.pulse { stroke: var(--volt); stroke-width: 4; opacity: 0 }
+.machine .lid { color: var(--volt) }
+.machine text { fill: var(--ink); font: 25px Apfel, sans-serif; letter-spacing: -.025em }
+.tool-icon { fill: none; stroke: var(--ink); stroke-width: 2.7 }
+
+/* The example uses the film's inverted paper frame. */
+.example, .install { padding-block: 7vw }
+.example { background: var(--bone); color: var(--ink) }
+h2 { font-size: 6.6vw; line-height: 1.04 }
+h3 { font-size: clamp(1.6rem, 2.4vw, 3.75rem); letter-spacing: -.04em; line-height: 1.1 }
+.lead, .install p, .reply {
+  font-size: clamp(1.14rem, 1.55vw, 2.4rem);
+  letter-spacing: -.014em;
+}
+.lead { max-width: 36em; margin-top: 1.5vw; text-wrap: pretty; color: #45443f }
+.columns { margin-top: 4vw; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6vw }
+.example .columns { grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr); align-items: center }
+.script, .snippet { background-color: var(--ink); color: var(--bone) }
+.script { padding: 0 2vw 2vw }
+.code-heading, .control, .reply, .snippet {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.code-heading {
+  min-height: max(4vw, 52px);
+  margin-bottom: 1.6vw;
+  border-bottom: 1px solid var(--line);
+  font-size: max(1.2vw, 1rem);
+}
+.copy, .stepper button, dialog button {
+  place-items: center;
+  width: max(44px, 3vw);
+  height: max(44px, 3vw);
+  flex: none;
+}
+button:not([hidden]) { display: grid }
+.copy svg { width: max(20px, 1.5vw); height: max(20px, 1.5vw) }
+.code-heading .copy { margin-right: -.65em }
+.copy.success { color: var(--volt) }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; font-size: 0 }
+code, .files-read, .stepper {
+  font: 400 max(.99vw, .875rem)/1.7 var(--mono);
+  letter-spacing: -.045em;
+}
+code b { color: var(--volt) }
+code i { color: #c6c3af; font-style: normal }
+mark { background: var(--volt); color: var(--ink); padding: .13em .25em }
+.stepper:not([hidden]) { display: flex; align-items: center; border: 1px solid var(--ink) }
+.stepper output { min-width: 2.1em; font-size: 1.25em; text-align: center }
+.stepper button { font: max(1.8vw, 24px)/1 Apfel, sans-serif }
+.result > p { margin: .7em 0 2em; font-size: max(1.2vw, 1rem); color: #54534e }
+.files-read { list-style: none; padding: 0; font-size: max(1.14vw, .875rem) }
+.files-read li {
+  display: grid;
+  grid-template-columns: 20ch 1fr 9ch;
+  align-items: center;
+  gap: .75em;
+  padding-block: 1em;
+  border-top: 1px solid #b7b5ac;
+}
+.files-read li::after {
+  content: "";
+  grid-area: 1 / 2;
+  height: .72em;
+  width: calc(100% * var(--lines) / 931);
+  background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 6px);
+}
+.files-read li span:last-child { grid-column: 3; text-align: right }
+.files-read li:last-child { border-bottom: 1px solid #b7b5ac }
+.filtered span { color: #68665c; text-decoration: line-through }
+.filtered::after { opacity: .24 }
+.reply { margin-top: 2em; gap: 1em; justify-content: flex-start }
+.reply strong { background-color: var(--volt); padding: .06em .15em }
+.agent { display: grid; place-items: center; width: 2.4em; height: 2.4em; background: var(--ink); flex: none }
+.agent::before { content: ""; width: .48em; height: .65em; border-inline: .24em solid var(--bone) }
+
+.install h2 { display: flex; gap: 4vw; align-items: center }
+.stripes { stroke: var(--volt); width: 37vw; flex: 1 }
+.install p { color: var(--grey); margin-top: .7em }
+.snippet { align-items: flex-start; border: 1px solid #52524c; padding: 1.2vw; margin-block: 1.5vw .75vw }
+.snippet pre { align-self: center }
+.snippet .copy { margin: -9px -7px -9px 1em }
+.inline { color: var(--volt); width: fit-content; font-size: max(1rem, 1.25vw) }
+.install .trust { margin-top: 4vw; max-width: 60em; font-size: max(1rem, 1.2vw); text-wrap: pretty }
+.trust a { color: var(--bone) }
+footer { padding-block: 2.3vw; border-top: 1px solid var(--line) }
+
+html:has(dialog[open]) { overflow: hidden }
+dialog {
+  padding: 0;
+  border: 0;
+  color: var(--bone);
+  background: transparent;
+  width: min(94vw, calc((100svh - 108px) * 16 / 9), 1400px);
+  overflow: visible;
+}
+dialog::backdrop { background: rgb(0 0 0 / .92) }
+dialog button { position: absolute; right: 0; bottom: calc(100% + 4px) }
+dialog button svg { width: 26px; height: 26px }
+video { width: 100%; height: auto; display: block; background: var(--ink) }
+.status:not(:empty) {
+  position: fixed;
+  bottom: 2rem;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: .8em 1.2em;
+  background: var(--volt);
+  color: var(--ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  nav a:hover, footer a:hover, .watch:hover, .copy:hover, dialog button:hover, .trust a:hover { color: var(--volt) }
+  .primary:hover { background: var(--bone) }
+  .stepper button:enabled:hover { background: var(--ink); color: var(--volt) }
+  .inline:hover { color: var(--bone) }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth }
+  .primary, .watch svg, button { transition: transform 160ms var(--ease-out) }
+  .primary:active, .watch:active svg, button:enabled:active { transform: scale(.97) }
+  .plate { animation: assemble 900ms var(--ease-out) backwards }
+  .files { animation-delay: 60ms }
+  .shell { animation-delay: 120ms }
+  .lid { animation-delay: 180ms }
+  @keyframes assemble {
+    from { transform: translateY(-38px); opacity: .25 }
+    to { transform: translateY(0); opacity: 1 }
+  }
+  /* Follow one request out to the tools and the filtered response back. */
+  .pulse { opacity: 1; animation: transmit 3.6s linear both }
+  .parallel { animation-name: fan-out }
+  .eyes { transform-origin: 26px 29px; animation: blink 160ms 3.5s }
+  @keyframes transmit {
+    0%, 26%, 100% { clip-path: inset(100% 0 0) stroke-box }
+    45%, 80% { clip-path: inset(0) stroke-box }
+  }
+  @keyframes fan-out {
+    0%, 45%, 80%, 100% { clip-path: inset(0 100% 0 0) stroke-box }
+    59%, 66% { clip-path: inset(0) stroke-box }
+  }
+  @keyframes blink { 50% { transform: scaleY(.1) } }
+  dialog[open] { transition: opacity 250ms var(--ease-out), transform 250ms var(--ease-out) }
+  dialog[open]::backdrop { transition: opacity 250ms var(--ease-out) }
+  @starting-style {
+    dialog[open] { opacity: 0; transform: scale(.96) }
+    dialog[open]::backdrop { opacity: 0 }
+  }
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  .plate { transition: transform 250ms var(--ease-out) }
+  .machine:hover .lid { transform: translateY(-20px) }
+  .machine:hover .shell { transform: translateY(-8px) }
+  .machine:hover .files { transform: translateY(4px) }
+  .machine:hover .mcp { transform: translateY(16px) }
+}
+@media (min-aspect-ratio: 17/10) and (min-width: 1000px) {
+  .hero { padding-top: .7vw }
+  .illustration { margin-left: -1.5vw }
+}
+@media (max-width: 1080px) {
+  .actions { gap: 1.8vw }
+  .primary { gap: .65em; padding-inline: 1em }
+  .watch { gap: .4em }
+  .columns { gap: 4vw }
+  .script { padding: 0 20px 20px }
+  .snippet { padding: 18px }
+  .script code { font-size: .8rem }
+  .install p { font-size: 1.1rem }
+}
+@media (max-width: 840px) {
+  .actions { font-size: .94rem }
+  .watch span { display: none }
+  .intro p { font-size: 1.08rem }
+  .example .columns, .install .columns { grid-template-columns: minmax(0, 1fr); gap: 40px }
+  .columns { margin-top: 36px }
+  .lead { margin-top: 20px }
+  .example, .install { padding-block: 60px }
+  .reply { margin-top: 1.3em }
+  .code-heading { margin-bottom: 20px }
+  .snippet { margin-block: 16px 4px }
+  .install .trust { margin-top: 38px }
+}
+@media (max-width: 700px) {
+  :root { --gutter: 6vw }
+  .masthead { min-height: 68px }
+  .brand { font-size: clamp(1.7rem, 6vw, 2.3rem) }
+  nav { gap: 5vw }
+  .github { padding: 0; min-width: 36px; justify-content: flex-end }
+  .github svg:first-child { width: 23px; height: 23px; margin: 0 }
+  .github span, .github .external, .github::before, .reference { display: none }
+  .hero { display: block; padding-block: 10vw 5vw }
+  h1 { font-size: 16.2vw }
+  .intro p { font-size: clamp(1.12rem, 4.6vw, 1.6rem); width: 100%; margin-block: 5vw 6vw }
+  .actions { font-size: clamp(.97rem, 3.6vw, 1.2rem); gap: 5.5vw; margin: 0 }
+  .watch { gap: .6em }
+  .watch span { display: inline }
+  .illustration { margin: 4vw calc(-1 * var(--gutter)) 0 }
+  h2 { font-size: 11vw }
+  .stripes { display: none }
+  .lead, .reply { font-size: 1.1rem }
+  .result > p { margin-bottom: 1.4em }
+  .script { margin-inline: calc(-1 * var(--gutter)); padding: 0 var(--gutter) 24px }
+  code, .script code { font-size: clamp(.74rem, 2.75vw, .9rem) }
+  .snippet { padding: 16px }
+  .snippet .copy { margin-left: 0 }
+  footer { flex-wrap: wrap; justify-content: flex-start; gap: 0 6vw; padding-block: 24px }
+  footer .brand { flex-basis: 100%; margin-bottom: .4em }
+}
+@media (max-width: 385px) {
+  .brand { font-size: 6.85vw }
+  nav { gap: 4vw }
+  .watch span { display: none }
+  .actions { gap: 4vw; font-size: .9rem }
+  .primary { padding-inline: .85em }
+  .files-read { font-size: .76rem }
+  .masthead { font-size: .92rem }
+  .github { min-width: 24px }
+  .stepper output { min-width: 1.65em }
+  h3 { font-size: 1.4rem }
+}

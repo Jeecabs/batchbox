@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>batchbox | Parallel tool calls for coding agents</title>
+    <meta name="description" content="Batchbox is an MCP server that lets your coding agent run shell commands, read files and call other MCP servers in parallel. Only the result goes back.">
+    <meta name="theme-color" content="#0b0b0a">
+    <link rel="canonical" href="https://jeecabs.github.io/batchbox/">
+    <meta property="og:title" content="batchbox | One call. Many tools. One result.">
+    <meta property="og:description" content="Run tools in parallel and choose what comes back to your coding agent.">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://jeecabs.github.io/batchbox/">
+    <meta property="og:image" content="https://jeecabs.github.io/batchbox/site/preview.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="An exploded Batchbox with three layers for shell commands, files and MCP servers.">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" href="assets/batchbox-mark.png">
+    <link rel="preload" href="video/assets/fonts/ortica-linear-regular.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="video/assets/fonts/apfel-grotezk-mittel.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="site/style.css">
+    <script defer src="site/main.js"></script>
+  </head>
+  <body id="top">
+    <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <symbol id="mark" viewBox="0 0 94 94">
+          <path fill="currentColor" d="M0 0h42v16H0z M0 26h42v16H0z M0 52h42v16H0z M0 78h42v16H0z"/>
+          <path fill="var(--volt)" d="M52 26h42v42H52z"/>
+        </symbol>
+        <symbol id="external" viewBox="0 0 20 20">
+          <path d="M4 16 16 4 M4 4h12v12" fill="none" stroke="currentColor" stroke-width="1.8"/>
+        </symbol>
+        <symbol id="arrow" viewBox="0 0 24 24">
+          <path d="M12 2v19 M4 13l8 8 8-8" fill="none" stroke="currentColor" stroke-width="2"/>
+        </symbol>
+        <symbol id="copy" viewBox="0 0 24 24">
+          <path d="M8 8h13v13H8z M3 16V3h13" fill="none" stroke="currentColor" stroke-width="1.8"/>
+        </symbol>
+        <symbol id="check" viewBox="0 0 24 24">
+          <path d="m3 12 6 6L21 5" fill="none" stroke="currentColor" stroke-width="2"/>
+        </symbol>
+      </defs>
+    </svg>
+    <header class="page-width masthead">
+      <a class="brand" href="#top"><svg aria-hidden="true"><use href="#mark"/></svg>batchbox</a>
+      <nav aria-label="Main">
+        <a href="#example">Example</a>
+        <a href="#install">Install</a>
+        <a class="reference" href="https://github.com/Jeecabs/batchbox#reference">Docs<svg class="external" aria-hidden="true"><use href="#external"/></svg></a>
+        <a class="github" aria-label="GitHub" href="https://github.com/Jeecabs/batchbox">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 .6a11.7 11.7 0 0 0-3.7 22.8c.59.11.8-.25.8-.56v-2.18c-3.26.71-3.95-1.38-3.95-1.38-.53-1.36-1.3-1.72-1.3-1.72-1.06-.73.08-.71.08-.71 1.18.08 1.8 1.21 1.8 1.21 1.04 1.79 2.74 1.28 3.41.98.1-.76.41-1.28.75-1.57-2.61-.3-5.35-1.31-5.35-5.82 0-1.28.46-2.34 1.21-3.16-.12-.3-.52-1.49.12-3.12 0 0 .99-.32 3.23 1.2a11.16 11.16 0 0 1 5.89 0c2.24-1.52 3.22-1.2 3.22-1.2.65 1.63.24 2.82.12 3.12.76.82 1.21 1.88 1.21 3.16 0 4.52-2.75 5.51-5.37 5.8.42.37.8 1.09.8 2.2v3.19c0 .31.22.68.81.56A11.7 11.7 0 0 0 12 .6Z"/>
+          </svg>
+          <span>GitHub</span><svg class="external" aria-hidden="true"><use href="#external"/></svg>
+        </a>
+      </nav>
+    </header>
+    <main>
+      <section class="page-width hero" aria-label="About batchbox">
+        <div class="intro">
+          <h1>One call.<br>Many tools.<br><span>One result.</span></h1>
+          <p>Batchbox is an MCP server that lets your coding agent run tools in parallel and filter the results in one call.</p>
+          <div class="actions">
+            <a class="primary" href="#install">Install batchbox<svg aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a class="watch" href="assets/batchbox-showcase.mp4" aria-haspopup="dialog">
+              <svg aria-hidden="true" viewBox="0 0 30 30"><circle cx="15" cy="15" r="14" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M12 9.5 21 15l-9 5.5Z" fill="currentColor"/></svg>
+              Watch demo <span>0:22</span>
+            </a>
+          </div>
+        </div>
+        <div class="illustration">
+          <!-- The drawing uses the same 2:1 projection for the plates, lettering and circuit traces. -->
+          <svg class="machine" viewBox="0 0 760 700" role="img" aria-labelledby="machine-title">
+            <title id="machine-title">One signal splits across three layers of Batchbox for the shell, files and MCP servers.</title>
+            <defs>
+              <pattern id="hatching" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="skewX(-26.565)">
+                <path d="M1 0v4" stroke="var(--ink)" stroke-width="2.5"/>
+              </pattern>
+              <pattern id="vents" width="6" height="22" patternUnits="userSpaceOnUse">
+                <path d="M1 0v22" stroke="var(--ink)" stroke-width="3"/>
+              </pattern>
+              <pattern id="ribs" width="8" height="12" patternUnits="userSpaceOnUse">
+                <path d="M2 0v12" stroke="currentColor" stroke-width="2"/>
+              </pattern>
+              <path id="cross" d="M-6 0H6 M0-6V6" stroke="currentColor" stroke-width="1.5"/>
+              <path id="screw" d="M-3 0H3 M0-3V3" stroke="var(--ink)" stroke-width="1.6"/>
+              <g id="cartridge">
+                <!-- Printed circuit visible through the gap between two tools. -->
+                <g transform="matrix(1 -.5 1 .5 0 0)">
+                  <path d="M0 0H268V268H0Z" fill="var(--ink)" stroke="currentColor" stroke-width="1.5"/>
+                  <path d="M7 10V261H258 M15 38v48l12 12v44l-12 12v47l12 12v35h59l12 12 M234 253H155l-18-18H81 M253 244h-64l-10-10v-52" fill="none" stroke="currentColor" stroke-width="1.3"/>
+                  <path d="M12 20v48m0 91v23m167 74h45" stroke="currentColor" stroke-width="4"/>
+                  <path d="M32 21h15v200H32Z M54 227h176v14H54Z" fill="url(#ribs)"/>
+                  <g fill="currentColor"><circle cx="15" cy="38" r="3"/><circle cx="27" cy="142" r="3"/><circle cx="81" cy="235" r="3"/></g>
+                </g>
+                <g transform="skewY(26.565)">
+                  <path d="M0 0H268V52H0Z" fill="currentColor" stroke="var(--ink)" stroke-width="2"/>
+                  <path d="M211 16h40v20h-40z" fill="var(--ink)"/>
+                  <path d="M217 22h8v8h-8z" fill="var(--volt)"/>
+                  <path d="M232 26h12" stroke="currentColor" stroke-width="2"/>
+                </g>
+                <g transform="translate(268 134) skewY(-26.565)">
+                  <path d="M0 0H268V52H0Z" fill="currentColor" stroke="var(--ink)" stroke-width="2"/>
+                  <path d="M1 1H267V51H1Z" fill="url(#hatching)"/>
+                  <path d="M17 14h111v24H17z M202 14h49v24h-49z" fill="var(--ink)"/>
+                  <path d="M23 19h100v14H23Z" fill="url(#ribs)"/>
+                  <path d="M209 26h9m4 0h9m4 0h9" stroke="currentColor" stroke-width="4"/>
+                </g>
+              </g>
+              <!-- The three fans break up at their ends, as in the README. -->
+              <clipPath id="fragments">
+                <path d="M0 0h144v268H0z M148 0h21v268h-21z M174 0h15v268h-15z M195 0h12v268h-12z M214 0h9v268h-9z M231 0h7v268h-7z M247 0h5v268h-5z M264 0h4v268h-4z"/>
+              </clipPath>
+              <g id="fan">
+                <path d="M0 134H24C132 134 135 22 228 22H268 M0 134H24C132 134 135 29 228 29H268 M0 134H24C132 134 135 36 228 36H268 M0 134H24C132 134 135 43 228 43H268 M0 134H24C132 134 135 50 228 50H268 M0 134H24C132 134 135 57 228 57H268 M0 134H24C132 134 135 64 228 64H268 M0 134H24C132 134 135 71 228 71H268"/>
+              </g>
+            </defs>
+            <g class="guides" fill="none" stroke="currentColor">
+              <path d="M30 237 500 2 M296 2 766 237 M30 428 500 663 M296 663 766 428 M130 96v480 M666 96v480 M398 14v677" stroke-dasharray="4 6"/>
+              <path d="M30 137 396 320 760 138 M28 528 398 343 768 528" opacity=".6"/>
+              <use href="#cross" x="130" y="137"/><use href="#cross" x="666" y="137"/>
+              <use href="#cross" x="130" y="528"/><use href="#cross" x="666" y="528"/>
+              <use href="#cross" x="398" y="31"/><use href="#cross" x="398" y="675"/>
+            </g>
+            <g class="leads" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path id="outbound" d="m606 349 90-45 34 17 146-73 M606 434l124-62 34 17 135-67 M606 519l158-79 34 17 130-65"/>
+              <g stroke="var(--volt)" stroke-width="4">
+                <path d="m680 312 16-8 9 4.5 M706 384l24-12 9 4.5 M732 456l32-16"/>
+              </g>
+              <use class="pulse parallel" href="#outbound"/>
+              <path id="inbound" d="M66 480V285l106-53"/>
+              <use class="pulse call" href="#inbound"/>
+            </g>
+            <g transform="translate(22 475) scale(.84)" fill="currentColor" stroke="var(--ink)" stroke-width="2">
+              <path d="M0 0 52-26 104 0 52 26Z M0 0v57l52 26V26z M104 0v57L52 83V26Z"/>
+              <path fill="url(#hatching)" d="M104 0v57L52 83V26Z"/>
+              <g transform="skewY(26.565)">
+                <path class="eyes" d="M18 21v15m16-15v15" stroke-width="5"/>
+              </g>
+            </g>
+            <g transform="translate(130 463)">
+              <g class="plate mcp">
+                <use href="#cartridge"/>
+                <g transform="skewY(26.565)">
+                  <path class="tool-icon" d="M20 15h26v9H20z M20 29h26v9H20z M24 19.5h4 M24 33.5h4"/>
+                  <text x="60" y="35">MCP servers</text>
+                </g>
+              </g>
+            </g>
+            <g transform="translate(130 378)">
+              <g class="plate files">
+                <use href="#cartridge"/>
+                <g transform="skewY(26.565)">
+                  <path class="tool-icon" d="M20 16h10l4 4h12v17H20z M20 23h26"/>
+                  <text x="60" y="35">Files</text>
+                </g>
+              </g>
+            </g>
+            <g transform="translate(130 293)">
+              <g class="plate shell">
+                <use href="#cartridge"/>
+                <g transform="skewY(26.565)">
+                  <path class="tool-icon" d="m21 16 10 10-10 10 M35 36h12"/>
+                  <text x="60" y="35">Shell</text>
+                </g>
+              </g>
+            </g>
+            <g transform="translate(130 187)">
+              <g class="plate lid">
+                <g transform="skewY(26.565)">
+                  <path fill="currentColor" stroke="var(--ink)" stroke-width="2" d="M0 0H268V58H0Z"/>
+                  <path d="M20 12h15v6H20z M20 22h15v6H20z M20 32h15v6H20z M20 42h15v6H20z M39 22h16v16H39Z" fill="var(--ink)"/>
+                  <path d="M183 18h66v22h-66Z" fill="url(#vents)"/>
+                  <path d="M104 20h60v18h-60z" fill="var(--ink)"/>
+                  <path d="M112 29h44" stroke="currentColor" stroke-width="3"/>
+                </g>
+                <g transform="translate(268 134) skewY(-26.565)">
+                  <path fill="currentColor" stroke="var(--ink)" stroke-width="2" d="M0 0H268V58H0Z"/>
+                  <path d="M1 1H267V57H1Z" fill="url(#hatching)"/>
+                  <path d="M18 15h232v28H18Z" fill="var(--ink)"/>
+                  <path d="M24 22h137v14H24Z" fill="url(#ribs)"/>
+                  <path d="M197 29h10m7 0h10m7 0h10" stroke="currentColor" stroke-width="9"/>
+                </g>
+                <g transform="matrix(1 -.5 1 .5 0 0)">
+                  <path d="M0 0H268V268H0Z" fill="currentColor" stroke="var(--ink)" stroke-width="2"/>
+                  <use href="#screw" x="13" y="13"/><use href="#screw" x="255" y="13"/>
+                  <use href="#screw" x="13" y="255"/><use href="#screw" x="255" y="255"/>
+                  <g clip-path="url(#fragments)" fill="none" stroke="var(--ink)" stroke-width="4">
+                    <use href="#fan"/>
+                    <path d="M0 134H24C132 134 135 109.5 228 109.5H268 M0 134H24C132 134 135 116.5 228 116.5H268 M0 134H24C132 134 135 123.5 228 123.5H268 M0 134H24C132 134 135 130.5 228 130.5H268 M0 134H24C132 134 135 137.5 228 137.5H268 M0 134H24C132 134 135 144.5 228 144.5H268 M0 134H24C132 134 135 151.5 228 151.5H268 M0 134H24C132 134 135 158.5 228 158.5H268"/>
+                    <use href="#fan" transform="translate(0 268) scale(1 -1)"/>
+                  </g>
+                </g>
+              </g>
+            </g>
+          </svg>
+        </div>
+      </section>
+
+      <section id="example" class="example">
+        <div class="page-width">
+          <h2>Choose what comes back.</h2>
+          <p class="lead">Which Rust files are the longest? One script lists the files, reads them in parallel and sends just the top matches back to your agent.</p>
+          <div class="columns">
+            <div class="script">
+              <div class="code-heading">
+                <span>JavaScript</span>
+                <button hidden class="copy" data-copy="script" aria-label="Copy example script"><svg aria-hidden="true"><use href="#copy"/></svg></button>
+              </div>
+              <pre><code id="script"><b>const</b> { output } = <b>await</b> tools.bash({
+  command: <i>"git ls-files -z '*.rs'"</i>,
+});
+<b>const</b> paths = output
+  .split(<i>"\0"</i>).filter(Boolean);
+
+<b>async function</b> countLines(path) {
+  <b>const</b> file = <b>await</b> tools.read({ path });
+  <b>const</b> lines = file.split(<i>"\n"</i>);
+  <b>if</b> (lines.at(-1) === <i>""</i>) lines.pop();
+  <b>return</b> { path, lines: lines.length };
+}
+
+<b>const</b> files = <b>await</b> Promise.all(
+  paths.map(countLines)
+);
+<b>return</b> files
+  .sort((a, b) =&gt; b.lines - a.lines)
+  .slice(0, <mark>2</mark>);</code></pre>
+            </div>
+            <div class="result">
+              <div class="control">
+                <h3>Files to return</h3>
+                <div class="stepper" hidden>
+                  <button aria-label="Return fewer files" id="fewer">−</button>
+                  <output id="limit" aria-label="Number of files">2</output>
+                  <button aria-label="Return more files" id="more">+</button>
+                </div>
+              </div>
+              <p>From <a href="https://github.com/Jeecabs/batchbox/tree/v0.1.0">batchbox v0.1.0</a></p>
+              <ol class="files-read">
+                <li style="--lines: 931"><span>src/main.rs</span><span>931 lines</span></li>
+                <li style="--lines: 910"><span>src/tools.rs</span><span>910 lines</span></li>
+                <li class="filtered" style="--lines: 382" aria-hidden="true"><span>src/sandbox.rs</span><span>382 lines</span></li>
+                <li class="filtered" style="--lines: 235" aria-hidden="true"><span>tests/integration.rs</span><span>235 lines</span></li>
+              </ol>
+              <div class="reply">
+                <span class="agent" aria-hidden="true"></span>
+                <p aria-live="polite">Your agent gets <strong>2 paths</strong> and their line counts.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="install" class="page-width install">
+        <h2>Install batchbox.
+          <svg class="stripes" viewBox="0 0 540 78" aria-hidden="true" fill="none" stroke-width="7">
+            <path d="M540 5H0" stroke-dasharray="50 8 110 12 8 5 14 26 27 7 86 33 12 10 22 26 13 40 8 48"/>
+            <path d="M540 22H0" stroke-dasharray="140 12 10 20 22 4 55 11 20 8 9 23 87 23 15 12 6 23 9 48"/>
+            <path d="M540 39H0" stroke-dasharray="26 6 128 12 40 14 8 26 48 20 64 10 8 10 12 44 24 28 10 26 14 70"/>
+            <path d="M540 56H0" stroke-dasharray="188 12 22 4 34 32 24 10 11 28 12 8 30 40 6 48 7 80"/>
+            <path d="M540 73H0" stroke-dasharray="50 10 42 10 77 26 8 20 52 14 9 9 42 12 8 11 33 14 12 52 10 60"/>
+          </svg>
+        </h2>
+        <div class="columns">
+          <div>
+            <h3>Get the binary</h3>
+            <p>For macOS and Linux on ARM64 or x86_64.</p>
+            <div class="snippet">
+              <pre><code id="command">curl -fsSL https://github.com/<wbr>Jeecabs/<wbr>batchbox/<wbr>releases/<wbr>latest/<wbr>download/<wbr>install.sh | sh</code></pre>
+              <button hidden class="copy" data-copy="command" aria-label="Copy install command"><svg aria-hidden="true"><use href="#copy"/></svg></button>
+            </div>
+            <a class="inline" href="https://github.com/Jeecabs/batchbox#install">Other install options<svg class="external" aria-hidden="true"><use href="#external"/></svg></a>
+          </div>
+          <div>
+            <h3>Connect your agent</h3>
+            <p>Add batchbox to your agent’s MCP configuration.</p>
+            <div class="snippet">
+              <pre><code id="config">{
+  <i>"mcpServers"</i>: {
+    <i>"batchbox"</i>: {
+      <i>"command"</i>: <i>"batchbox"</i>
+    }
+  }
+}</code></pre>
+              <button hidden class="copy" data-copy="config" aria-label="Copy MCP configuration"><svg aria-hidden="true"><use href="#copy"/></svg></button>
+            </div>
+            <a class="inline" href="https://github.com/Jeecabs/batchbox#setup">Connect other MCP servers<svg class="external" aria-hidden="true"><use href="#external"/></svg></a>
+          </div>
+        </div>
+        <p class="trust">Approving batchbox also approves the shell, file and MCP calls its scripts make. Use it in trusted workspaces. <a href="https://github.com/Jeecabs/batchbox/blob/main/SECURITY.md">Security guide</a></p>
+      </section>
+    </main>
+    <footer class="page-width">
+      <a class="brand" href="#top"><svg aria-hidden="true"><use href="#mark"/></svg>batchbox</a>
+      <a href="https://github.com/Jeecabs/batchbox/blob/main/LICENSE">MIT licence</a>
+      <a href="https://github.com/Jeecabs/batchbox/releases">Releases</a>
+      <a href="https://github.com/Jeecabs/batchbox">GitHub<svg class="external" aria-hidden="true"><use href="#external"/></svg></a>
+    </footer>
+    <dialog aria-label="Batchbox demo">
+      <form method="dialog">
+        <button aria-label="Close demo" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 4 16 16 M20 4 4 20" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+      </form>
+      <video controls playsinline preload="none" width="1920" height="1080" aria-label="Silent demo of one call splitting into parallel tool calls and returning one filtered result" src="assets/batchbox-showcase.mp4"></video>
+    </dialog>
+    <span class="status" role="status"></span>
+  </body>
+</html>
