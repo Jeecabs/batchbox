@@ -39,8 +39,17 @@ else
   base_url="https://github.com/${REPO}/releases/download/${tag}"
 fi
 
-tmpdir=$(mktemp -d)
+dest="$INSTALL_DIR/batchbox"
+if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -f "$dest" ]; }; then
+  echo "Refusing to replace $dest. Update its target or set BATCHBOX_INSTALL_DIR." >&2
+  exit 1
+fi
+
+# Stage on the destination filesystem so the final rename is atomic.
+mkdir -p "$INSTALL_DIR"
+tmpdir=$(mktemp -d "$INSTALL_DIR/.batchbox-install.XXXXXXXX")
 trap 'rm -rf "$tmpdir"' EXIT
+trap 'exit 1' HUP INT TERM
 
 echo "Downloading ${archive} from ${base_url}..."
 curl -fsSL "${base_url}/${archive}" -o "${tmpdir}/${archive}"
@@ -66,14 +75,29 @@ if [ "$expected" != "$actual" ]; then
   exit 1
 fi
 
-tar -xzf "${tmpdir}/${archive}" -C "${tmpdir}"
-mkdir -p "${INSTALL_DIR}"
-install -m 755 "${tmpdir}/batchbox" "${INSTALL_DIR}/batchbox"
+candidate="$tmpdir/batchbox"
+tar -xOzf "$tmpdir/$archive" batchbox > "$candidate"
+chmod 755 "$candidate"
+version=$("$candidate" --version)
+case "$version" in
+  "batchbox "[0-9]*) ;;
+  *) echo "Unexpected binary version: $version" >&2; exit 1 ;;
+esac
+if [ "$VERSION" != latest ] && [ "$version" != "batchbox ${tag#v}" ]; then
+  echo "Expected $tag, downloaded $version" >&2
+  exit 1
+fi
 
-echo "Installed batchbox to ${INSTALL_DIR}/batchbox"
-"${INSTALL_DIR}/batchbox" --version
+if [ -x "$dest" ] && cmp -s "$candidate" "$dest"; then
+  echo "$version is already installed at $dest"
+else
+  mv -f "$candidate" "$dest"
+  echo "Installed $version at $dest"
+  echo "Restart your agent's Batchbox MCP server to use this version."
+fi
 
-case ":${PATH:-}:" in
-  *":${INSTALL_DIR}:"*) ;;
-  *) echo "Note: add ${INSTALL_DIR} to your PATH to run 'batchbox' directly." ;;
+case "$(command -v batchbox || true)" in
+  "$dest") ;;
+  "") echo "Add $INSTALL_DIR to PATH to run batchbox directly." ;;
+  *) echo "Another batchbox comes first on PATH. Set your MCP command to $dest or adjust PATH." >&2 ;;
 esac

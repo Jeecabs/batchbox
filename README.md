@@ -14,11 +14,10 @@ Prebuilt macOS and Linux binaries (`arm64`, `x86_64`) are published on [GitHub R
 curl -fsSL https://github.com/Jeecabs/batchbox/releases/latest/download/install.sh | sh
 ```
 
-Or via `cargo-binstall` or source (Rust 1.98+):
+Or build from source with Rust 1.98+:
 
 ```sh
-cargo binstall batchbox
-# or: cargo install --git https://github.com/Jeecabs/batchbox
+cargo install --locked --git https://github.com/Jeecabs/batchbox --tag v0.2.0 batchbox
 ```
 
 Check your install and optional downstream server config:
@@ -27,6 +26,18 @@ Check your install and optional downstream server config:
 batchbox --version
 batchbox --check ~/.config/batchbox/servers.json
 ```
+
+## Updates and rollback
+
+Repeat the install command above to update to the latest release. The installer checks the archive checksum and runs the new binary before replacing `~/.local/bin/batchbox`. A failed download or incompatible binary leaves your current copy intact. Your MCP configuration stays in place.
+
+To pin a version or roll back, set `BATCHBOX_VERSION` on the shell running the installer. If you used a custom directory, pass the same `BATCHBOX_INSTALL_DIR` each time.
+
+```sh
+curl -fsSL https://github.com/Jeecabs/batchbox/releases/latest/download/install.sh | BATCHBOX_VERSION=v0.1.0 sh
+```
+
+For Cargo installs, repeat the source command with the desired release tag. Use one install method per location. Check `command -v batchbox` and `batchbox --version` against your agent’s configured executable, especially if you have multiple copies. Restart the Batchbox MCP server or reopen the agent. Running sessions keep the old version until they restart.
 
 ## Setup
 
