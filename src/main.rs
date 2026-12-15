@@ -153,17 +153,31 @@ fn summarize_calls(calls: &[sandbox::Call]) -> String {
     if calls.is_empty() {
         return "No tool calls were made.".to_owned();
     }
-    let mut groups: Vec<(&str, Status, usize)> = vec![];
+    let mut groups: Vec<(&str, Status, usize, Vec<String>)> = vec![];
     for call in calls {
-        match groups.iter_mut().find(|(name, status, _)| *name == call.name && *status == call.status) {
-            Some(group) => group.2 += 1,
-            None => groups.push((&call.name, call.status, 1)),
+        let index = groups.iter().position(|(name, status, ..)| *name == call.name && *status == call.status).unwrap_or_else(|| {
+            groups.push((&call.name, call.status, 0, vec![]));
+            groups.len() - 1
+        });
+        let (_, _, count, paths) = &mut groups[index];
+        *count += 1;
+        if paths.len() < 20 && (call.name != "read" || call.status != Status::Ok)
+            && let Some(path) = &call.path {
+            paths.push(format!("{path:?}"));
         }
     }
-    let list: Vec<_> = groups.iter().map(|(name, status, n)| if *n == 1 { format!("{name} ({status})") } else { format!("{name} ({status}) ×{n}") }).collect();
+    let list: Vec<_> = groups.iter().map(|(name, status, n, paths)| {
+        let mut label = format!("{name} ({status})");
+        if *n > 1 { label.push_str(&format!(" ×{n}")); }
+        if !paths.is_empty() {
+            label.push_str(&format!(": {}", paths.join(", ")));
+            if *n > paths.len() { label.push_str(&format!(" (+{} more)", n - paths.len())); }
+        }
+        label
+    }).collect();
     // A file operation already on a blocking thread cannot be stopped, and an MCP server may finish a
     // request its client stopped waiting for, so "cancelled" alone would read as "never happened".
-    let cancelled = if groups.iter().any(|(_, status, _)| *status == Status::Cancelled) {
+    let cancelled = if groups.iter().any(|(_, status, ..)| *status == Status::Cancelled) {
         "\nCancelled calls were still running when the script ended: bash commands were killed, but other calls may have taken effect."
     } else {
         ""
@@ -869,6 +883,19 @@ mod tests {
         let (connecting, due) = registry.start_due().unwrap();
         let failed = connecting.with(due.into_iter().next().unwrap().open().await);
         assert!(failed.namespaces_json.contains("missing API_KEY"), "{}", failed.namespaces_json);
+    }
+
+    #[test]
+    fn failure_paths_are_bounded_and_escaped() {
+        let mut calls = vec![];
+        for i in 0..22 {
+            let mut call = sandbox::Call::new("edit", Status::Cancelled);
+            call.path = Some(format!("file\n{i}"));
+            calls.push(call);
+        }
+        let summary = summarize_calls(&calls);
+        assert!(summary.contains(r#"edit (cancelled) ×22: "file\n0""#));
+        assert!(summary.contains(r#""file\n19" (+2 more)"#));
     }
 
     #[test]

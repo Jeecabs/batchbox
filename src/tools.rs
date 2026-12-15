@@ -243,16 +243,18 @@ impl Registry {
         Registry { tools_json: Value::Array(tools_json).to_string(), namespaces_json: Value::Array(namespaces).to_string(), tools, connections }
     }
 
-    /// What the script's promise resolves to; `Err` rejects it with the message.
-    pub async fn call(&self, name: &str, args: Option<&str>, cwd: Option<&Path>) -> Result<Value, String> {
-        let tool = self.tools.iter().find(|t| t.name == name).ok_or_else(|| format!("Unknown tool \"{name}\""))?;
-        let args = match args.map(serde_json::from_str::<Value>) {
-            None => Map::new(),
-            Some(Ok(Value::Object(args))) => args,
-            Some(Ok(_)) => return Err(format!("{name}() takes one object argument")),
+    pub fn parse_args(name: &str, args: Option<&str>) -> Result<Map<String, Value>, String> {
+        match args.map(serde_json::from_str::<Value>) {
+            None => Ok(Map::new()),
+            Some(Ok(Value::Object(args))) => Ok(args),
+            Some(Ok(_)) => Err(format!("{name}() takes one object argument")),
             // Valid JSON from the script, so this is serde_json's limit of 128 levels of nesting.
-            Some(Err(e)) => return Err(format!("{name}() arguments could not be passed on: {e}")),
-        };
+            Some(Err(e)) => Err(format!("{name}() arguments could not be passed on: {e}")),
+        }
+    }
+
+    pub async fn call(&self, name: &str, args: Map<String, Value>, cwd: Option<&Path>) -> Result<Value, String> {
+        let tool = self.tools.iter().find(|t| t.name == name).ok_or_else(|| format!("Unknown tool \"{name}\""))?;
         match &tool.target {
             Target::Bash => bash(&args, cwd).await,
             Target::Read => read(&args, cwd).await.map(Value::String),

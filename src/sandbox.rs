@@ -53,12 +53,13 @@ pub struct Call {
     id: u32,
     pub name: String,
     pub status: Status,
+    pub path: Option<String>,
 }
 
 #[cfg(test)]
 impl Call {
     pub fn new(name: &str, status: Status) -> Call {
-        Call { id: 0, name: name.into(), status }
+        Call { id: 0, name: name.into(), status, path: None }
     }
 }
 
@@ -196,10 +197,22 @@ fn execute(script: &Script, stop: &Arc<AtomicBool>, tx: mpsc::Sender<Msg>, rx: m
                     "call" => {
                         let id: u32 = a.and_then(|a| a.parse().ok()).unwrap_or_default();
                         let name = b.unwrap_or_default();
-                        state.calls.push(Call { id, name: name.clone(), status: Status::Running });
+                        // Capture the actual serialised path even if the task never starts. Never log commands or contents.
+                        let args = Registry::parse_args(&name, c.as_deref());
+                        let path = match (name.as_str(), &args) {
+                            ("read" | "write" | "edit", Ok(args)) => args.get("path").and_then(|v| v.as_str()).map(|path| {
+                                let end = path.floor_char_boundary(200);
+                                if end == path.len() { path.to_owned() } else { format!("{}…", &path[..end]) }
+                            }),
+                            _ => None,
+                        };
+                        state.calls.push(Call { id, name: name.clone(), status: Status::Running, path });
                         let (registry, cwd, settle) = (registry.clone(), cwd.clone(), Settle { id, tx: Some(tx.clone()) });
                         state.tasks.push(handle.spawn(async move {
-                            let result = registry.call(&name, c.as_deref(), cwd.as_deref().map(PathBuf::as_path)).await;
+                            let result = match args {
+                                Ok(args) => registry.call(&name, args, cwd.as_deref().map(PathBuf::as_path)).await,
+                                Err(error) => Err(error),
+                            };
                             settle.send(result.map(|value| value.to_string()));
                         }));
                     }
