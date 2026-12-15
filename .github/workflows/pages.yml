@@ -6,6 +6,9 @@ on:
     paths:
       - index.html
       - site/**
+      - LICENSE
+      - src/*.rs
+      - tests/integration.rs
       - assets/batchbox-mark.png
       - assets/batchbox-showcase.mp4
       - video/assets/fonts/**
@@ -34,8 +37,11 @@ jobs:
       - uses: actions/configure-pages@v6
       - name: Collect site and shared media
         run: |
-          mkdir -p _site/assets _site/video/assets/fonts
+          mkdir -p _site/assets _site/video/assets/fonts _site/src _site/tests
           cp -R index.html site _site/
+          cp LICENSE _site/LICENSE.txt
+          cp src/{main,tools,sandbox}.rs _site/src/
+          cp tests/integration.rs _site/tests/
           cp assets/batchbox-mark.png assets/batchbox-showcase.mp4 _site/assets/
           cp video/assets/fonts/{ortica-linear-regular.woff2,apfel-grotezk-mittel.woff2,martian-mono-nr-rg.woff2,LICENSES.md,OFL.txt} _site/video/assets/fonts/
       - uses: actions/upload-pages-artifact@v5

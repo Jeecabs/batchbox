@@ -201,59 +201,123 @@
 
       <section id="example" class="example">
         <div class="page-width">
-          <h2>Choose what comes back.</h2>
-          <p class="lead">Which Rust files are the longest? One script lists the files, reads them in parallel and sends just the top matches back to your agent.</p>
-          <div class="columns">
-            <div class="script">
-              <div class="code-heading">
-                <span>JavaScript</span>
-                <button hidden class="copy" data-copy="script" aria-label="Copy example script"><svg aria-hidden="true"><use href="#copy"/></svg></button>
-              </div>
-              <pre><code id="script"><b>const</b> { output } = <b>await</b> tools.bash({
-  command: <i>"git ls-files -z '*.rs'"</i>,
-});
-<b>const</b> paths = output
-  .split(<i>"\0"</i>).filter(Boolean);
+          <h2><span id="read-count">2,458</span> lines in. <mark id="sent-count">1 line back.</mark></h2>
+          <p class="lead">Batchbox reads four Rust files in parallel. Only the matches enter your agent’s context.</p>
 
-<b>async function</b> countLines(path) {
-  <b>const</b> file = <b>await</b> tools.read({ path });
-  <b>const</b> lines = file.split(<i>"\n"</i>);
-  <b>if</b> (lines.at(-1) === <i>""</i>) lines.pop();
-  <b>return</b> { path, lines: lines.length };
-}
-
-<b>const</b> files = <b>await</b> Promise.all(
-  paths.map(countLines)
-);
-<b>return</b> files
-  .sort((a, b) =&gt; b.lines - a.lines)
-  .slice(0, <mark>2</mark>);</code></pre>
+          <div class="query">
+            <label class="search">
+              <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="10" cy="10" r="7"/><path d="M15 15l7 7"/>
+              </svg>
+              <input type="search" id="needle" aria-label="Search the Batchbox source code" spellcheck="false" autocapitalize="none" autocomplete="off" value="const MEMORY_LIMIT" placeholder="Search Rust files" disabled>
+            </label>
+            <div class="presets" hidden>
+              Try
+              <button data-query="const MEMORY_LIMIT">Memory limit</button>
+              <button data-query="timeout_ms">Timeouts</button>
+              <button data-query=".await">Await points</button>
             </div>
-            <div class="result">
-              <div class="control">
-                <h3>Files to return</h3>
-                <div class="stepper" hidden>
-                  <button aria-label="Return fewer files" id="fewer">−</button>
-                  <output id="limit" aria-label="Number of files">2</output>
-                  <button aria-label="Return more files" id="more">+</button>
+          </div>
+          <p id="search-error" hidden role="status">The source files couldn’t load. <a href="#example" id="retry">Try again</a></p>
+
+          <div class="pipeline">
+            <ul class="sources">
+              <li><span><span class="folder">src/</span>main.rs</span><small>931 lines</small></li>
+              <li><span><span class="folder">src/</span>tools.rs</span><small>910 lines</small></li>
+              <li class="hit"><span><span class="folder">src/</span>sandbox.rs</span><small>382 lines</small></li>
+              <li><span><span class="folder">tests/</span>integration.rs</span><small>235 lines</small></li>
+            </ul>
+            <svg class="processor" viewBox="0 0 540 360" aria-hidden="true">
+              <defs>
+                <!-- Each stream starts in fragments and narrows into its own port. -->
+                <clipPath id="bits">
+                  <path d="M0 0h4v360H0z M12 0h7v360h-7z M27 0h10v360H27z M45 0h14v360H45z M65 0h17v360H65z M87 0h22v360H87z M113 0h29v360h-29z M145 0h165v360H145z"/>
+                </clipPath>
+                <g id="outside-stream">
+                  <path d="M0 18H96C198 18 202 128 287 128H305 M0 27H96C198 27 202 131 287 131H305
+                           M0 36H96C198 36 202 134 287 134H305 M0 45H96C198 45 202 137 287 137H305
+                           M0 54H96C198 54 202 140 287 140H305 M0 63H96C198 63 202 143 287 143H305
+                           M0 72H96C198 72 202 146 287 146H305"/>
+                </g>
+                <g id="inside-stream">
+                  <path d="M0 108H96C198 108 202 157 287 157H305 M0 117H96C198 117 202 160 287 160H305
+                           M0 126H96C198 126 202 163 287 163H305 M0 135H96C198 135 202 166 287 166H305
+                           M0 144H96C198 144 202 169 287 169H305 M0 153H96C198 153 202 172 287 172H305
+                           M0 162H96C198 162 202 175 287 175H305"/>
+                </g>
+                <g id="streams" clip-path="url(#bits)" fill="none" stroke-width="4.6">
+                  <use href="#outside-stream"/>
+                  <use href="#inside-stream"/>
+                  <use href="#inside-stream" transform="translate(0 360) scale(1 -1)"/>
+                  <use href="#outside-stream" transform="translate(0 360) scale(1 -1)"/>
+                </g>
+                <pattern id="pins" patternUnits="userSpaceOnUse" width="10" height="24">
+                  <path d="M2 0v24" stroke="currentColor" stroke-width="5"/>
+                </pattern>
+              </defs>
+              <use href="#streams" stroke="currentColor"/>
+              <use class="scan" href="#streams" stroke="var(--volt)"/>
+              <path d="M284 73H459 M284 287H459 M263 110v140 M478 110v140" stroke="currentColor" stroke-dasharray="3 6" opacity=".45"/>
+              <use href="#cross" x="263" y="73"/><use href="#cross" x="263" y="287"/>
+              <use href="#cross" x="478" y="73"/><use href="#cross" x="478" y="287"/>
+              <path d="M310 85H430V277H310Z" fill="url(#pins)"/>
+              <path d="M295 112h160v150H295z" fill="currentColor"/>
+              <path d="M285 102h160v150H285z" fill="var(--volt)" stroke="currentColor" stroke-width="3"/>
+              <use href="#screw" x="298" y="115"/><use href="#screw" x="432" y="115"/>
+              <use href="#screw" x="298" y="239"/><use href="#screw" x="432" y="239"/>
+              <path d="M321 133h39v15h-39z M321 157h39v15h-39z M321 181h39v15h-39z M321 205h39v15h-39z M370 157h39v39h-39z"/>
+              <path class="outlet" d="M455 180H540m-18-18 18 18-18 18" fill="none" stroke="currentColor" stroke-width="5"/>
+              <path class="elbow" d="M455 180H510V360m-18-18 18 18 18-18" fill="none" stroke="currentColor" stroke-width="5"/>
+            </svg>
+            <div class="answer">
+              <div class="answer-heading">
+                <span class="agent" aria-hidden="true"></span>Agent receives
+                <span id="sent-bytes">65 bytes</span>
+                <div class="browse" hidden>
+                  <button aria-label="Previous match" id="previous"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13 3l-7 7 7 7"/></svg></button>
+                  <span id="position" aria-live="polite"></span>
+                  <button aria-label="Next match" id="next"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3l7 7-7 7"/></svg></button>
                 </div>
               </div>
-              <p>From <a href="https://github.com/Jeecabs/batchbox/tree/v0.1.0">batchbox v0.1.0</a></p>
-              <ol class="files-read">
-                <li style="--lines: 931"><span>src/main.rs</span><span>931 lines</span></li>
-                <li style="--lines: 910"><span>src/tools.rs</span><span>910 lines</span></li>
-                <li class="filtered" style="--lines: 382" aria-hidden="true"><span>src/sandbox.rs</span><span>382 lines</span></li>
-                <li class="filtered" style="--lines: 235" aria-hidden="true"><span>tests/integration.rs</span><span>235 lines</span></li>
-              </ol>
-              <div class="reply">
-                <span class="agent" aria-hidden="true"></span>
-                <p aria-live="polite">Your agent gets <strong>2 paths</strong> and their line counts.</p>
+              <div class="matches" tabindex="0" role="region" aria-label="Matching Rust code" aria-live="polite">
+                <div><a href="https://github.com/Jeecabs/batchbox/blob/main/src/sandbox.rs#L22">src/sandbox.rs:22</a>
+                  <code><mark>const MEMORY_LIMIT</mark>: usize = 256 * 1024 * 1024;</code>
+                </div>
               </div>
             </div>
           </div>
+
+          <details class="script">
+            <summary>
+              <span id="volume">113,576 bytes → 65 bytes <span id="comparison">(99.94% smaller)</span></span>
+              <span class="disclosure">Batchbox script <svg viewBox="0 0 20 20" aria-hidden="true" stroke="currentColor" stroke-width="2"><path d="M0 10h20"/><path d="M10 0v20"/></svg></span>
+            </summary>
+            <div class="snippet">
+              <pre><code id="script">// @options: {"max_output_tokens": 50000}
+<b>const</b> query = <mark>"const MEMORY_LIMIT"</mark>;
+<b>const</b> paths = [
+  <i>"src/main.rs"</i>, <i>"src/tools.rs"</i>,
+  <i>"src/sandbox.rs"</i>, <i>"tests/integration.rs"</i>
+];
+
+<b>async function</b> search(path) {
+  <b>const</b> source = <b>await</b> tools.read({ path });
+  <b>const</b> lines = source.split(<i>"\n"</i>);
+  <b>if</b> (lines.at(-1) === <i>""</i>) lines.pop();
+  <b>return</b> lines.flatMap((line, i) =&gt;
+    line.includes(query)
+      ? [path + <i>":"</i> + (i + 1) + <i>": "</i> + line.trim()]
+      : []
+  );
+}
+
+<b>const</b> results = <b>await</b> Promise.all(paths.map(search));
+<b>return</b> results.flat().join(<i>"\n"</i>);</code></pre>
+              <button hidden class="copy" data-copy="script" aria-label="Copy example script"><svg aria-hidden="true"><use href="#copy"/></svg></button>
+            </div>
+          </details>
         </div>
       </section>
-
       <section id="install" class="page-width install">
         <h2>Install batchbox.
           <svg class="stripes" viewBox="0 0 540 78" aria-hidden="true" fill="none" stroke-width="7">

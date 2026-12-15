@@ -138,32 +138,14 @@ h1 span { color: var(--volt) }
 .machine text { fill: var(--ink); font: 25px Apfel, sans-serif; letter-spacing: -.025em }
 .tool-icon { fill: none; stroke: var(--ink); stroke-width: 2.7 }
 
-/* The example uses the film's inverted paper frame. */
-.example, .install { padding-block: 7vw }
-.example { background: var(--bone); color: var(--ink) }
 h2 { font-size: 6.6vw; line-height: 1.04 }
 h3 { font-size: clamp(1.6rem, 2.4vw, 3.75rem); letter-spacing: -.04em; line-height: 1.1 }
-.lead, .install p, .reply {
+.lead, .install p {
   font-size: clamp(1.14rem, 1.55vw, 2.4rem);
   letter-spacing: -.014em;
 }
-.lead { max-width: 36em; margin-top: 1.5vw; text-wrap: pretty; color: #45443f }
 .columns { margin-top: 4vw; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6vw }
-.example .columns { grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr); align-items: center }
-.script, .snippet { background-color: var(--ink); color: var(--bone) }
-.script { padding: 0 2vw 2vw }
-.code-heading, .control, .reply, .snippet {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.code-heading {
-  min-height: max(4vw, 52px);
-  margin-bottom: 1.6vw;
-  border-bottom: 1px solid var(--line);
-  font-size: max(1.2vw, 1rem);
-}
-.copy, .stepper button, dialog button {
+.copy, dialog button {
   place-items: center;
   width: max(44px, 3vw);
   height: max(44px, 3vw);
@@ -171,45 +153,131 @@ h3 { font-size: clamp(1.6rem, 2.4vw, 3.75rem); letter-spacing: -.04em; line-heig
 }
 button:not([hidden]) { display: grid }
 .copy svg { width: max(20px, 1.5vw); height: max(20px, 1.5vw) }
-.code-heading .copy { margin-right: -.65em }
 .copy.success { color: var(--volt) }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; font-size: 0 }
-code, .files-read, .stepper {
+code {
   font: 400 max(.99vw, .875rem)/1.7 var(--mono);
   letter-spacing: -.045em;
 }
 code b { color: var(--volt) }
 code i { color: #c6c3af; font-style: normal }
-mark { background: var(--volt); color: var(--ink); padding: .13em .25em }
-.stepper:not([hidden]) { display: flex; align-items: center; border: 1px solid var(--ink) }
-.stepper output { min-width: 2.1em; font-size: 1.25em; text-align: center }
-.stepper button { font: max(1.8vw, 24px)/1 Apfel, sans-serif }
-.result > p { margin: .7em 0 2em; font-size: max(1.2vw, 1rem); color: #54534e }
-.files-read { list-style: none; padding: 0; font-size: max(1.14vw, .875rem) }
-.files-read li {
-  display: grid;
-  grid-template-columns: 20ch 1fr 9ch;
-  align-items: center;
-  gap: .75em;
-  padding-block: 1em;
-  border-top: 1px solid #b7b5ac;
+mark { background: var(--volt); color: var(--ink) }
+.snippet {
+  background: var(--ink);
+  color: var(--bone);
+  display: flex;
+  justify-content: space-between;
 }
-.files-read li::after {
-  content: "";
-  grid-area: 1 / 2;
-  height: .72em;
-  width: calc(100% * var(--lines) / 931);
-  background: repeating-linear-gradient(90deg, currentColor 0 4px, transparent 4px 6px);
-}
-.files-read li span:last-child { grid-column: 3; text-align: right }
-.files-read li:last-child { border-bottom: 1px solid #b7b5ac }
-.filtered span { color: #68665c; text-decoration: line-through }
-.filtered::after { opacity: .24 }
-.reply { margin-top: 2em; gap: 1em; justify-content: flex-start }
-.reply strong { background-color: var(--volt); padding: .06em .15em }
-.agent { display: grid; place-items: center; width: 2.4em; height: 2.4em; background: var(--ink); flex: none }
-.agent::before { content: ""; width: .48em; height: .65em; border-inline: .24em solid var(--bone) }
 
+/* Search the source files included in this Pages build. */
+.install { padding-block: 7vw }
+.example { padding-block: 5.5vw 4vw; background: var(--bone); color: var(--ink) }
+.example h2 { font-size: 6.1vw }
+.example h2 mark { display: inline-block; padding: 0 .14em .04em .08em; white-space: nowrap }
+.lead { margin-top: 1.5vw; text-wrap: balance; color: #45443f }
+.query, .search, .presets:not([hidden]), .answer-heading, .script summary, .disclosure {
+  display: flex;
+  align-items: center;
+}
+.query { gap: 3vw; margin-top: 3vw }
+.search {
+  width: 45%;
+  gap: 1em;
+  border: 1.5px solid;
+  padding-inline: 1.2em;
+  height: max(52px, 4.35vw);
+  font-size: max(1.3vw, 1rem);
+}
+.search:focus-within { outline: 2px solid; outline-offset: 3px }
+.search svg { width: 1.3em; height: 1.3em }
+.search input {
+  border: 0;
+  outline: none;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  width: 100%;
+  min-width: 0;
+  font: 1em var(--mono);
+  letter-spacing: -.04em;
+}
+.presets { gap: 1.55vw; color: #57564e; font-size: max(1.25vw, 1rem) }
+.presets button {
+  color: var(--ink);
+  min-height: 44px;
+  align-items: center;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: .3em;
+}
+#search-error { margin-top: 1em }
+
+.pipeline {
+  display: grid;
+  grid-template-columns: 19% 43% 38%;
+  align-items: center;
+  margin-block: 3.5vw;
+}
+.sources {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  align-self: stretch;
+  display: grid;
+  grid-template-rows: repeat(4, 1fr);
+}
+.sources li { align-self: center }
+.sources span { font: max(1.13vw, .85rem) var(--mono); letter-spacing: -.055em }
+.sources .hit > span { background: var(--volt); box-shadow: .22em 0 var(--volt), -.22em 0 var(--volt) }
+.sources small { display: block; margin-top: .25em; font-size: max(1.15vw, .9rem); color: #626159 }
+.processor { width: 100%; overflow: visible }
+.elbow { display: none }
+.scan { clip-path: inset(0 100% 0 0) fill-box }
+.answer {
+  background: var(--ink);
+  color: var(--bone);
+  margin-left: 1.4vw;
+  padding-inline: 1.8vw;
+  font-size: max(1.35vw, 1rem);
+}
+.answer-heading {
+  gap: .7em;
+  padding-block: 1.05em;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.agent { display: grid; place-items: center; width: 1.6em; height: 1.6em; background: var(--bone) }
+.agent::before { content: ""; width: .32em; height: .42em; border-inline: .16em solid var(--ink) }
+#sent-bytes, .browse { margin-left: auto; font: .77em var(--mono); letter-spacing: -.05em; color: var(--volt) }
+.browse:not([hidden]) { display: flex; align-items: center; margin-block: -16px; margin-right: -12px }
+.browse button { width: 44px; height: 44px; place-items: center; color: var(--bone) }
+.browse svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 2 }
+.matches {
+  height: max(12vw, 156px);
+  overflow-y: auto;
+  scrollbar-color: var(--grey) var(--ink);
+  font: max(1.05vw, .87rem)/1.55 var(--mono);
+  letter-spacing: -.045em;
+}
+.matches > div { padding-block: 1.35em; overflow-wrap: anywhere }
+.matches a { color: var(--grey); font-size: .92em }
+.matches code { display: block; margin-top: .65em; font-size: 1.06em; line-height: 1.6; white-space: pre-wrap }
+.matches mark { padding: .08em 0 }
+.script { border-top: 1px solid #aaa89f }
+.script summary {
+  justify-content: space-between;
+  gap: 1em;
+  padding-top: 1.5vw;
+  font-size: max(1.35vw, 1rem);
+  cursor: pointer;
+  list-style: none;
+}
+.script summary::-webkit-details-marker { display: none }
+.disclosure { gap: .65em; min-height: 44px; flex: none }
+.disclosure svg { width: .95em; height: .95em }
+.script[open] .disclosure path:last-child { display: none }
+.script .snippet { padding: 2vw; margin-bottom: 0 }
+#volume { font: max(1.04vw, .85rem)/1.6 var(--mono); letter-spacing: -.045em }
 .install h2 { display: flex; gap: 4vw; align-items: center }
 .stripes { stroke: var(--volt); width: 37vw; flex: 1 }
 .install p { color: var(--grey); margin-top: .7em }
@@ -247,7 +315,8 @@ video { width: 100%; height: auto; display: block; background: var(--ink) }
 @media (hover: hover) and (pointer: fine) {
   nav a:hover, footer a:hover, .watch:hover, .copy:hover, dialog button:hover, .trust a:hover { color: var(--volt) }
   .primary:hover { background: var(--bone) }
-  .stepper button:enabled:hover { background: var(--ink); color: var(--volt) }
+  .presets button:hover, .script summary:hover .disclosure { text-decoration-thickness: 2px; text-decoration-line: underline }
+  .matches a:hover, .browse button:hover { color: var(--volt) }
   .inline:hover { color: var(--bone) }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -298,7 +367,13 @@ video { width: 100%; height: auto; display: block; background: var(--ink) }
   .primary { gap: .65em; padding-inline: 1em }
   .watch { gap: .4em }
   .columns { gap: 4vw }
-  .script { padding: 0 20px 20px }
+  .pipeline { grid-template-columns: 23% 39% 38% }
+  .answer-heading { gap: .5em; font-size: .92rem }
+  .browse button { width: 34px }
+  .browse { font-size: .72em }
+  .matches { height: 129px }
+  .query { gap: 2vw }
+  .search { width: 41% }
   .snippet { padding: 18px }
   .script code { font-size: .8rem }
   .install p { font-size: 1.1rem }
@@ -306,12 +381,20 @@ video { width: 100%; height: auto; display: block; background: var(--ink) }
 @media (max-width: 840px) {
   .actions { font-size: .94rem }
   .intro p { font-size: 1.08rem }
-  .example .columns, .install .columns { grid-template-columns: minmax(0, 1fr); gap: 40px }
+  .install .columns { grid-template-columns: minmax(0, 1fr); gap: 40px }
   .columns { margin-top: 36px }
   .lead { margin-top: 20px }
   .example, .install { padding-block: 60px }
-  .reply { margin-top: 1.3em }
-  .code-heading { margin-bottom: 20px }
+  .query { margin-top: 24px; display: block }
+  .search { width: 100% }
+  .presets { gap: 1.25em; margin-top: .35em }
+  .pipeline { grid-template-columns: 34% 66%; margin-block: 24px }
+  .elbow { display: block }
+  .outlet { display: none }
+  .answer { grid-column: 1 / -1; margin: 0; padding-inline: 20px }
+  .browse button { width: 44px }
+  .matches { height: 142px }
+  .script .snippet { padding: 18px }
   .snippet { margin-block: 16px 4px }
   .install .trust { margin-top: 38px }
 }
@@ -329,11 +412,22 @@ video { width: 100%; height: auto; display: block; background: var(--ink) }
   .actions { font-size: clamp(.97rem, 3.6vw, 1.2rem); gap: 5.5vw; margin: 0 }
   .watch { gap: .6em }
   .illustration { margin: 4vw calc(-1 * var(--gutter)) 0 }
-  h2 { font-size: 11vw }
+  h2, .example h2 { font-size: 11vw }
   .stripes { display: none }
-  .lead, .reply { font-size: 1.1rem }
-  .result > p { margin-bottom: 1.4em }
-  .script { margin-inline: calc(-1 * var(--gutter)); padding: 0 var(--gutter) 24px }
+  .lead { font-size: 1.1rem }
+  .example h2 mark { display: table; margin-left: -.08em; margin-top: .1em }
+  .presets { gap: 3.2vw; font-size: .95rem }
+  .presets button { font-size: clamp(.83rem, 3.6vw, 1rem) }
+  .pipeline { grid-template-columns: 35% 65%; margin-top: 10px }
+  .sources li { line-height: 1.08 }
+  .sources .folder { display: none }
+  .sources span { font-size: clamp(.66rem, 3vw, .9rem) }
+  .sources small { font-size: clamp(.75rem, 3vw, .95rem); margin-top: 0 }
+  .answer { padding-inline: 16px }
+  .matches { font-size: .79rem }
+  .script summary { padding-top: .85em }
+  #volume { font-size: .73rem; max-width: 29ch }
+  #volume span { display: block }
   code, .script code { font-size: clamp(.74rem, 2.75vw, .9rem) }
   .snippet { padding: 16px }
   .snippet .copy { margin-left: 0 }
@@ -345,9 +439,15 @@ video { width: 100%; height: auto; display: block; background: var(--ink) }
   nav { gap: 4vw }
   .actions { gap: 4vw; font-size: .9rem }
   .primary { padding-inline: .85em }
-  .files-read { font-size: .76rem }
   .masthead { font-size: .92rem }
   .github { min-width: 24px }
-  .stepper output { min-width: 1.65em }
+  .presets { gap: 0 2.8vw; font-size: .84rem }
+  .presets button { font-size: .8rem }
+  .pipeline { grid-template-columns: 38% 62% }
+  .disclosure { font-size: .9rem }
+  .answer-heading { font-size: .9rem }
+  .browse button { width: 34px }
+  .browse { font-size: .72em }
+  .sources small { display: none }
   h3 { font-size: 1.4rem }
 }
