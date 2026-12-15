@@ -59,6 +59,7 @@ fn builtins() -> Vec<Tool> {
             Target::Bash,
             json!({"type": "object", "required": ["command"], "properties": {
                 "command": {"type": "string"},
+                "max_output_bytes": {"type": "integer", "minimum": 1, "maximum": MAX_BASH_OUTPUT, "default": BASH_OUTPUT_LIMIT},
                 "cwd": {"type": "string", "description": "Working directory for the command"},
                 "timeout": {"type": "number", "description": "Seconds before the command is killed"}}}),
         ),
@@ -74,7 +75,7 @@ fn builtins() -> Vec<Tool> {
         ),
         builtin(
             "write",
-            "Write a file, creating parent directories.",
+            "Atomically write a file, creating parent directories and following existing symlinks.",
             "a confirmation string",
             Target::Write,
             json!({"type": "object", "required": ["path", "content"], "properties": {
@@ -82,10 +83,15 @@ fn builtins() -> Vec<Tool> {
         ),
         builtin(
             "edit",
-            "Replace old_string with new_string in a file. old_string must match exactly once unless replace_all is set.",
+            "Apply one replacement or an ordered edits array atomically. Each old_string must match exactly once unless replace_all is set.",
             "a confirmation string",
             Target::Edit,
-            json!({"type": "object", "required": ["path", "old_string", "new_string"], "properties": {
+            json!({"type": "object", "required": ["path"], "oneOf": [
+                {"required": ["old_string", "new_string"], "not": {"required": ["edits"]}},
+                {"required": ["edits"], "not": {"anyOf": [{"required": ["old_string"]}, {"required": ["new_string"]}, {"required": ["replace_all"]}]}}
+            ], "properties": {
+                "edits": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["old_string", "new_string"],
+                    "properties": {"old_string": {"type": "string"}, "new_string": {"type": "string"}, "replace_all": {"type": "boolean"}}}},
                 "path": {"type": "string"}, "old_string": {"type": "string"}, "new_string": {"type": "string"},
                 "replace_all": {"type": "boolean"}}}),
         ),
@@ -243,16 +249,18 @@ impl Registry {
         Registry { tools_json: Value::Array(tools_json).to_string(), namespaces_json: Value::Array(namespaces).to_string(), tools, connections }
     }
 
-    /// What the script's promise resolves to; `Err` rejects it with the message.
-    pub async fn call(&self, name: &str, args: Option<&str>, cwd: Option<&Path>) -> Result<Value, String> {
-        let tool = self.tools.iter().find(|t| t.name == name).ok_or_else(|| format!("Unknown tool \"{name}\""))?;
-        let args = match args.map(serde_json::from_str::<Value>) {
-            None => Map::new(),
-            Some(Ok(Value::Object(args))) => args,
-            Some(Ok(_)) => return Err(format!("{name}() takes one object argument")),
+    pub fn parse_args(name: &str, args: Option<&str>) -> Result<Map<String, Value>, String> {
+        match args.map(serde_json::from_str::<Value>) {
+            None => Ok(Map::new()),
+            Some(Ok(Value::Object(args))) => Ok(args),
+            Some(Ok(_)) => Err(format!("{name}() takes one object argument")),
             // Valid JSON from the script, so this is serde_json's limit of 128 levels of nesting.
-            Some(Err(e)) => return Err(format!("{name}() arguments could not be passed on: {e}")),
-        };
+            Some(Err(e)) => Err(format!("{name}() arguments could not be passed on: {e}")),
+        }
+    }
+
+    pub async fn call(&self, name: &str, args: Map<String, Value>, cwd: Option<&Path>) -> Result<Value, String> {
+        let tool = self.tools.iter().find(|t| t.name == name).ok_or_else(|| format!("Unknown tool \"{name}\""))?;
         match &tool.target {
             Target::Bash => bash(&args, cwd).await,
             Target::Read => read(&args, cwd).await.map(Value::String),
@@ -572,6 +580,7 @@ pub fn sweep_temp() {
 
 /// Output kept in memory; past it, the first and last half are kept and the rest spills to a file.
 const BASH_OUTPUT_LIMIT: usize = 1024 * 1024;
+const MAX_BASH_OUTPUT: usize = 16 * 1024 * 1024;
 
 /// The spill file stops here, so a command that never stops printing (`yes`) cannot fill the disk.
 const SPILL_LIMIT: usize = 256 * 1024 * 1024;
@@ -579,6 +588,7 @@ const SPILL_LIMIT: usize = 256 * 1024 * 1024;
 /// Collected bash output: all of it while small, then its head and tail plus a spill file.
 #[derive(Default)]
 struct Output {
+    limit: usize,
     kept: Vec<u8>,
     head: Vec<u8>,
     spill: Option<(PathBuf, tokio::fs::File)>,
@@ -587,7 +597,7 @@ struct Output {
 
 impl Output {
     async fn push(&mut self, chunk: &[u8]) -> std::io::Result<()> {
-        let half = BASH_OUTPUT_LIMIT / 2;
+        let half = self.limit / 2;
         self.kept.extend_from_slice(chunk);
         match &mut self.spill {
             Some((_, file)) => {
@@ -595,7 +605,7 @@ impl Output {
                 file.write_all(&chunk[..room]).await?;
                 self.spilled += room;
             }
-            None if self.kept.len() > BASH_OUTPUT_LIMIT => {
+            None if self.kept.len() > self.limit => {
                 let (path, mut file) = create_temp("batchbox-bash").await?;
                 file.write_all(&self.kept).await?;
                 self.spilled = self.kept.len();
@@ -604,8 +614,8 @@ impl Output {
             }
             None => return Ok(()),
         }
-        if self.kept.len() > BASH_OUTPUT_LIMIT {
-            self.kept.drain(..self.kept.len() - half);
+        if self.kept.len() > self.limit {
+            self.kept.drain(..self.kept.len() - self.limit.div_ceil(2));
         }
         Ok(())
     }
@@ -615,13 +625,13 @@ impl Output {
         let Some((path, mut file)) = self.spill else { return Ok((String::from_utf8_lossy(&self.kept).into_owned(), None)) };
         // Flush so the script can read the whole file as soon as the call resolves.
         file.flush().await?;
-        let tail = &self.kept[self.kept.len().saturating_sub(BASH_OUTPUT_LIMIT / 2)..];
+        let tail = &self.kept[self.kept.len().saturating_sub(self.limit.div_ceil(2))..];
         // Cut on character boundaries: drop a partial character at the end of the head and the start of the tail.
         let head = match std::str::from_utf8(&self.head) {
             Err(e) if e.error_len().is_none() => &self.head[..e.valid_up_to()],
             _ => &self.head[..],
         };
-        let tail = &tail[tail.iter().take(4).position(|b| b & 0xC0 != 0x80).unwrap_or(0)..];
+        let tail = &tail[tail.iter().take(4).position(|b| b & 0xC0 != 0x80).unwrap_or(tail.len().min(4))..];
         let note = if self.spilled >= SPILL_LIMIT { "output truncated; the full output file stops at 256 MiB" } else { "output truncated" };
         let text = format!("{}\n[... {note} ...]\n{}", String::from_utf8_lossy(head), String::from_utf8_lossy(tail));
         Ok((text, Some(path)))
@@ -666,6 +676,10 @@ fn resolve_path(cwd: Option<&Path>, path: &str) -> PathBuf {
 
 async fn bash(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<Value, String> {
     let command = str_arg(args, "command")?;
+    let limit = positive_int_arg(args, "max_output_bytes")?.unwrap_or(BASH_OUTPUT_LIMIT);
+    if limit > MAX_BASH_OUTPUT {
+        return Err(format!("max_output_bytes must be at most {MAX_BASH_OUTPUT} (16 MiB)"));
+    }
     let run_dir = match args.get("cwd") {
         None | Some(Value::Null) => cwd.map(Path::to_path_buf),
         Some(Value::String(dir)) if !dir.is_empty() => Some(resolve_path(cwd, dir)),
@@ -693,7 +707,7 @@ async fn bash(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<Value, St
     let mut group = KillGroup(child.id());
     let mut stdout = child.stdout.take().ok_or("no stdout")?;
     let run = async {
-        let mut output = Output::default();
+        let mut output = Output { limit, ..Output::default() };
         let mut buf = vec![0u8; 64 * 1024];
         let status = loop {
             tokio::select! {
@@ -758,15 +772,18 @@ const READ_LIMIT: usize = 64 * 1024 * 1024;
 /// /dev/zero never ends and a FIFO can block forever, and a started read cannot be cancelled, so
 /// either would hold the server's memory or a thread past the script.
 async fn read_text(path: &str, cwd: Option<&Path>) -> Result<String, String> {
-    let resolved = resolve_path(cwd, path);
-    let meta = tokio::fs::metadata(&resolved).await.map_err(|e| format!("{path}: {e}"))?;
+    read_resolved(path, &resolve_path(cwd, path)).await
+}
+
+async fn read_resolved(path: &str, resolved: &Path) -> Result<String, String> {
+    let meta = tokio::fs::metadata(resolved).await.map_err(|e| format!("{path}: {e}"))?;
     if !meta.is_file() {
         return Err(format!("{path} is not a regular file; use bash for directories, devices, and pipes"));
     }
     if meta.len() > READ_LIMIT as u64 {
         return Err(format!("{path} is {} bytes, past the 64 MiB limit; pass offset/limit or use bash (head, sed, grep) on large files", meta.len()));
     }
-    tokio::fs::read_to_string(&resolved).await.map_err(|e| match e.kind() {
+    tokio::fs::read_to_string(resolved).await.map_err(|e| match e.kind() {
         std::io::ErrorKind::InvalidData => format!("{path} is not UTF-8 text; use bash (base64, xxd) for binary files"),
         _ => format!("{path}: {e}"),
     })
@@ -856,55 +873,164 @@ async fn write(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<String, 
     if let Some(parent) = resolved.parent().filter(|p| !p.as_os_str().is_empty()) {
         tokio::fs::create_dir_all(parent).await.map_err(|e| format!("{path}: {e}"))?;
     }
-    tokio::fs::write(&resolved, content).await.map_err(|e| format!("{path}: {e}"))?;
+    let (target, perms) = match tokio::fs::symlink_metadata(&resolved).await {
+        Ok(_) => {
+            let (target, perms) = existing_target(&resolved).await.map_err(|e| format!("{path}: {e}"))?;
+            (target, Some(perms))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (resolved, None),
+        Err(e) => return Err(format!("{path}: {e}")),
+    };
+    atomic_write(&target, content.as_bytes(), perms).await.map_err(|e| format!("{path}: {e}"))?;
     Ok(format!("Wrote {} bytes to {path}", content.len()))
 }
 
-async fn edit(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<String, String> {
-    let (path, old, new) = (str_arg(args, "path")?, str_arg(args, "old_string")?, str_arg(args, "new_string")?);
-    let replace_all = args.get("replace_all").and_then(Value::as_bool).unwrap_or(false);
+/// Resolve before reading so a later link change cannot redirect the commit.
+/// Rename only checks the directory, so check write access without truncating.
+async fn existing_target(path: &Path) -> std::io::Result<(PathBuf, std::fs::Permissions)> {
+    let target = tokio::fs::canonicalize(path).await?;
+    let meta = tokio::fs::metadata(&target).await?;
+    if !meta.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    tokio::fs::OpenOptions::new().write(true).open(&target).await?;
+    Ok((target, meta.permissions()))
+}
+
+fn apply_edit(text: &mut String, args: &Map<String, Value>, path: &str) -> Result<usize, String> {
+    let (old, new) = (str_arg(args, "old_string")?, str_arg(args, "new_string")?);
+    let replace_all = match args.get("replace_all") {
+        None => false,
+        Some(value) => value.as_bool().ok_or("replace_all must be a boolean")?,
+    };
     if old.is_empty() {
         return Err("old_string must not be empty".into());
     }
-    let text = read_text(path, cwd).await?;
     let count = text.matches(old).count();
     match count {
         0 => return Err(format!("old_string not found in {path}")),
         n if n > 1 && !replace_all => return Err(format!("old_string matches {n} times in {path}; add context or set replace_all")),
         _ => {}
     }
-    let updated = text.replace(old, new);
-    let resolved = resolve_path(cwd, path);
-    // Resolve symlinks so an atomic rename updates the target file instead of replacing the link.
-    let target = tokio::fs::canonicalize(&resolved).await.unwrap_or(resolved);
-    let perms = tokio::fs::metadata(&target).await.ok().map(|m| m.permissions());
-    atomic_write(&target, updated.as_bytes(), perms).await.map_err(|e| format!("{path}: {e}"))?;
+    // A short replace_all can otherwise expand exponentially across a batch.
+    let size = (text.len() - count * old.len()).saturating_add(count.saturating_mul(new.len()));
+    if size > READ_LIMIT {
+        return Err("edited text would exceed 64 MiB".into());
+    }
+    *text = text.replace(old, new);
+    Ok(count)
+}
+
+async fn edit(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<String, String> {
+    let path = str_arg(args, "path")?;
+    let edits = match args.get("edits") {
+        None => None,
+        Some(_) if ["old_string", "new_string", "replace_all"].iter().any(|key| args.contains_key(*key)) => {
+            return Err("edits cannot be combined with old_string, new_string or replace_all".into());
+        }
+        Some(Value::Array(items)) if !items.is_empty() => Some(items),
+        Some(_) => return Err("edits must be a non-empty array".into()),
+    };
+    let (target, perms) = existing_target(&resolve_path(cwd, path)).await.map_err(|e| format!("{path}: {e}"))?;
+    let mut updated = read_resolved(path, &target).await?;
+    let mut count = 0;
+    if let Some(items) = edits {
+        let mut errors = vec![];
+        for (index, item) in items.iter().enumerate() {
+            let result = item.as_object().ok_or_else(|| "expected an object".to_owned())
+                .and_then(|entry| apply_edit(&mut updated, entry, path));
+            match result {
+                Ok(n) => count += n,
+                Err(reason) => errors.push(format!("edits[{index}]: {reason}")),
+            }
+        }
+        if !errors.is_empty() {
+            return Err(errors.join("\n"));
+        }
+    } else {
+        count = apply_edit(&mut updated, args, path)?;
+    }
+    atomic_write(&target, updated.as_bytes(), Some(perms)).await.map_err(|e| format!("{path}: {e}"))?;
     Ok(format!("Edited {path} ({count} replacement{})", if count == 1 { "" } else { "s" }))
 }
 
-/// Write `bytes` to a sibling temp file and rename over `target` so cancellation mid-write cannot
-/// leave an edited file truncated.
-async fn atomic_write(target: &Path, bytes: &[u8], perms: Option<std::fs::Permissions>) -> std::io::Result<()> {
-    let parent = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-    let seq = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(".batchbox-edit-{}-{seq:x}.tmp", std::process::id()));
-    let write_res = async {
-        let mut opts = tokio::fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        opts.mode(0o600);
-        let mut file = opts.open(&tmp).await?;
-        file.write_all(bytes).await?;
-        file.flush().await?;
-        drop(file);
-        if let Some(perms) = perms {
-            tokio::fs::set_permissions(&tmp, perms).await?;
+/// Own the temporary name from exclusive creation until rename. Both operations run
+/// with the guard on the blocking thread, even if the awaiting task is cancelled.
+struct PendingFile(Option<PathBuf>);
+
+impl PendingFile {
+    async fn create(target: &Path, mode: u32) -> std::io::Result<(Self, tokio::fs::File)> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let parent = target.parent().unwrap_or_else(|| Path::new("."));
+        let seq = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+        let tmp = parent.join(format!(".batchbox-edit-{}-{seq:x}.tmp", std::process::id()));
+        tokio::task::spawn_blocking(move || {
+            let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&tmp)?;
+            Ok((Self(Some(tmp)), tokio::fs::File::from_std(file)))
+        }).await?
+    }
+
+    async fn commit(mut self, target: PathBuf) -> std::io::Result<()> {
+        tokio::task::spawn_blocking(move || {
+            std::fs::rename(self.0.as_ref().expect("pending file should own its temporary path"), target)?;
+            self.0 = None;
+            drop(self);
+            Ok(())
+        }).await?
+    }
+}
+
+impl Drop for PendingFile {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
         }
-        tokio::fs::rename(&tmp, target).await
     }
-    .await;
-    if write_res.is_err() {
-        let _ = tokio::fs::remove_file(&tmp).await;
+}
+
+async fn atomic_write(target: &Path, bytes: &[u8], perms: Option<std::fs::Permissions>) -> std::io::Result<()> {
+    // New files use normal creation permissions subject to umask.
+    let mode = if perms.is_some() { 0o600 } else { 0o666 };
+    let (pending, mut file) = PendingFile::create(target, mode).await?;
+    file.write_all(bytes).await?;
+    file.flush().await?;
+    if let Some(perms) = perms {
+        file.set_permissions(perms).await?;
     }
-    write_res
+    drop(file);
+    pending.commit(target.to_owned()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cancelling_a_staged_write_removes_only_its_temp_file() {
+        let dir = std::env::temp_dir().join(format!("batchbox-cancel-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let target = dir.join("original");
+        std::fs::write(&target, "original").unwrap();
+        let (ready, staged) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn({
+            let target = target.clone();
+            async move {
+                let (_pending, mut file) = PendingFile::create(&target, 0o600).await.unwrap();
+                file.write_all(b"partial").await.unwrap();
+                ready.send(()).unwrap();
+                std::future::pending::<()>().await;
+            }
+        });
+        staged.await.unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "original");
+        assert!(atomic_write(&dir.join("original"), b"done", None).await.is_ok());
+        let folder = dir.join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(atomic_write(&folder, b"bad", None).await.is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

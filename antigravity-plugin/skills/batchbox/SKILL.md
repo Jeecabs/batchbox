@@ -50,7 +50,7 @@ Use `describeNamespace(server)` to inspect a server's connection status, instruc
 
 - Each run has a 256 MB VM heap and a 64 MiB output cap.
 - Top-level variables stay live until the script finishes. Build large temporary structures inside a helper function so QuickJS can collect them once summarized.
-- `tools.bash` keeps the first and last 512 KiB of output past 1 MiB and writes up to 256 MiB to `full_output_path`, which you can inspect with `tools.bash` (`grep`, `sed`, `head`) or `tools.read({ path, offset, limit })`.
+- For `tools.bash`, check `res.truncated` before `JSON.parse(res.output)`. Set `max_output_bytes` to raise the 1 MiB default up to 16 MiB. Truncated output keeps the start and end. The spill file contains up to the first 256 MiB. Use `await tools.read({ path: res.full_output_path })` for files up to 64 MiB or page by line with `offset` and `limit`.
 
 ## Configuring downstream MCP servers
 

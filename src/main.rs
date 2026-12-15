@@ -153,17 +153,31 @@ fn summarize_calls(calls: &[sandbox::Call]) -> String {
     if calls.is_empty() {
         return "No tool calls were made.".to_owned();
     }
-    let mut groups: Vec<(&str, Status, usize)> = vec![];
+    let mut groups: Vec<(&str, Status, usize, Vec<String>)> = vec![];
     for call in calls {
-        match groups.iter_mut().find(|(name, status, _)| *name == call.name && *status == call.status) {
-            Some(group) => group.2 += 1,
-            None => groups.push((&call.name, call.status, 1)),
+        let index = groups.iter().position(|(name, status, ..)| *name == call.name && *status == call.status).unwrap_or_else(|| {
+            groups.push((&call.name, call.status, 0, vec![]));
+            groups.len() - 1
+        });
+        let (_, _, count, paths) = &mut groups[index];
+        *count += 1;
+        if paths.len() < 20 && (call.name != "read" || call.status != Status::Ok)
+            && let Some(path) = &call.path {
+            paths.push(format!("{path:?}"));
         }
     }
-    let list: Vec<_> = groups.iter().map(|(name, status, n)| if *n == 1 { format!("{name} ({status})") } else { format!("{name} ({status}) ×{n}") }).collect();
+    let list: Vec<_> = groups.iter().map(|(name, status, n, paths)| {
+        let mut label = format!("{name} ({status})");
+        if *n > 1 { label.push_str(&format!(" ×{n}")); }
+        if !paths.is_empty() {
+            label.push_str(&format!(": {}", paths.join(", ")));
+            if *n > paths.len() { label.push_str(&format!(" (+{} more)", n - paths.len())); }
+        }
+        label
+    }).collect();
     // A file operation already on a blocking thread cannot be stopped, and an MCP server may finish a
     // request its client stopped waiting for, so "cancelled" alone would read as "never happened".
-    let cancelled = if groups.iter().any(|(_, status, _)| *status == Status::Cancelled) {
+    let cancelled = if groups.iter().any(|(_, status, ..)| *status == Status::Cancelled) {
         "\nCancelled calls were still running when the script ended: bash commands were killed, but other calls may have taken effect."
     } else {
         ""
@@ -717,6 +731,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bash_limits_apply_before_parsing_or_spawning() {
+        let code = r#"const r = await tools.bash({command: "printf '[1'; head -c 1100000 /dev/zero | tr '\\000' ' '; printf ']'", max_output_bytes: 2000000});
+            const small = await tools.bash({command: "printf abcdef", max_output_bytes: 5});
+            return [r.truncated, JSON.parse(r.output), small.output, await tools.read({path: small.full_output_path})]"#;
+        let result = run(code, Some(5000)).await.result.unwrap().value.unwrap();
+        assert_eq!(result, r#"[false,[1],"ab\n[... output truncated ...]\ndef","abcdef"]"#);
+        for limit in ["0", "1.5", "16777217"] {
+            let code = format!(r#"await tools.bash({{command: "true", max_output_bytes: {limit}}})"#);
+            assert!(run(&code, None).await.result.err().unwrap().contains("max_output_bytes"));
+        }
+    }
+
+    #[tokio::test]
     async fn reads_of_endless_files_and_misspelled_tools_fail_clearly() {
         let code = r#"return [
             await tools.read({ path: "/dev/zero" }).catch((e) => e.message),
@@ -872,6 +899,19 @@ mod tests {
     }
 
     #[test]
+    fn failure_paths_are_bounded_and_escaped() {
+        let mut calls = vec![];
+        for i in 0..22 {
+            let mut call = sandbox::Call::new("edit", Status::Cancelled);
+            call.path = Some(format!("file\n{i}"));
+            calls.push(call);
+        }
+        let summary = summarize_calls(&calls);
+        assert!(summary.contains(r#"edit (cancelled) ×22: "file\n0""#));
+        assert!(summary.contains(r#""file\n19" (+2 more)"#));
+    }
+
+    #[test]
     fn failure_summary_counts_repeated_calls() {
         let call = |name: &str, status| sandbox::Call::new(name, status);
         let calls = [call("bash", Status::Ok), call("bash", Status::Cancelled), call("read", Status::Error), call("bash", Status::Cancelled)];
@@ -897,6 +937,54 @@ mod tests {
         assert_eq!(parse_cli(s(&["--", "-weird.json"])).unwrap(), CliAction::Serve { config_path: Some("-weird.json".into()) });
         assert!(parse_cli(s(&["--unknown"])).unwrap_err().contains("unknown option"));
         assert!(parse_cli(s(&["a.json", "b.json"])).unwrap_err().contains("extra positional"));
+    }
+
+    #[tokio::test]
+    async fn batch_edits_commit_once_or_report_all_failures() {
+        let path = std::env::temp_dir().join(format!("batchbox-batch-{}", std::process::id()));
+        std::fs::write(&path, "a a").unwrap();
+        let script = format!(r#"const path = {}; "#, json!(path));
+        let bad = r#"await tools.edit({path, edits: [
+            {old_string:"a", new_string:"b", replace_all:true},
+            {old_string:"b", new_string:"c"}, null, {old_string:"x", new_string:"y"}
+        ]})"#;
+        let outcome = run(&format!("{script}{bad}"), None).await;
+        let error = outcome.result.err().unwrap();
+        for index in 1..=3 {
+            assert!(error.contains(&format!("edits[{index}]")), "{error}");
+        }
+        assert!(summarize_calls(&outcome.calls).contains(&format!("edit (error): {path:?}")));
+        for invalid in ["edits: []", "old_string:'a', new_string:'x', edits:[{}]"] {
+            assert!(run(&format!("{script}await tools.edit({{path, {invalid}}})"), None).await.result.is_err());
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "a a");
+        let good = r#"await tools.edit({path, edits: [
+            {old_string:"a", new_string:"b", replace_all:true}, {old_string:"b b", new_string:"done"}
+        ]})"#;
+        run(&format!("{script}{good}"), None).await.result.unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "done");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn atomic_write_creates_parents_and_preserves_links_and_modes() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = std::env::temp_dir().join(format!("batchbox-write-test-{}", std::process::id()));
+        let target = dir.join("nested/file");
+        let link = dir.join("link");
+        let write = |path: &std::path::Path, content: &str| format!("await tools.write({})", json!({ "path": path, "content": content }));
+        run(&write(&target, "first"), None).await.result.unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "first");
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o751)).unwrap();
+        symlink("nested/file", &link).unwrap();
+        run(&write(&link, "second"), None).await.result.unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "second");
+        assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o751);
+        std::fs::remove_file(target).unwrap();
+        assert!(run(&write(&link, "third"), None).await.result.is_err());
+        assert!(link.is_symlink());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]
