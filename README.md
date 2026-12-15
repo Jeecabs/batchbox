@@ -88,7 +88,7 @@ Scripts run as an async function body (top-level `await` and `return` work) with
 
 | API | Purpose |
 | --- | --- |
-| `tools.bash({ command, cwd?, timeout? })` | Run shell command; returns `{ output, truncated, full_output_path?, exit_code, wall_time_seconds }`. |
+| `tools.bash({ command, cwd?, timeout?, max_output_bytes? })` | Returns `{ output, truncated, full_output_path?, exit_code, wall_time_seconds }`. Check `truncated` before parsing. The default is 1 MiB, adjustable up to 16 MiB. |
 | `tools.read({ path, offset?, limit? })` | Read file text; `offset`/`limit` stream line-by-line for spill pagination. |
 | `tools.write({ path, content })` | Write file, creating parent directories. |
 | `tools.edit({ path, old_string, new_string, replace_all? })` | Atomic string replacement preserving permissions and symlinks. |

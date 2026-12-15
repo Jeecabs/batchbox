@@ -59,6 +59,7 @@ fn builtins() -> Vec<Tool> {
             Target::Bash,
             json!({"type": "object", "required": ["command"], "properties": {
                 "command": {"type": "string"},
+                "max_output_bytes": {"type": "integer", "minimum": 1, "maximum": MAX_BASH_OUTPUT, "default": BASH_OUTPUT_LIMIT},
                 "cwd": {"type": "string", "description": "Working directory for the command"},
                 "timeout": {"type": "number", "description": "Seconds before the command is killed"}}}),
         ),
@@ -574,6 +575,7 @@ pub fn sweep_temp() {
 
 /// Output kept in memory; past it, the first and last half are kept and the rest spills to a file.
 const BASH_OUTPUT_LIMIT: usize = 1024 * 1024;
+const MAX_BASH_OUTPUT: usize = 16 * 1024 * 1024;
 
 /// The spill file stops here, so a command that never stops printing (`yes`) cannot fill the disk.
 const SPILL_LIMIT: usize = 256 * 1024 * 1024;
@@ -581,6 +583,7 @@ const SPILL_LIMIT: usize = 256 * 1024 * 1024;
 /// Collected bash output: all of it while small, then its head and tail plus a spill file.
 #[derive(Default)]
 struct Output {
+    limit: usize,
     kept: Vec<u8>,
     head: Vec<u8>,
     spill: Option<(PathBuf, tokio::fs::File)>,
@@ -589,7 +592,7 @@ struct Output {
 
 impl Output {
     async fn push(&mut self, chunk: &[u8]) -> std::io::Result<()> {
-        let half = BASH_OUTPUT_LIMIT / 2;
+        let half = self.limit / 2;
         self.kept.extend_from_slice(chunk);
         match &mut self.spill {
             Some((_, file)) => {
@@ -597,7 +600,7 @@ impl Output {
                 file.write_all(&chunk[..room]).await?;
                 self.spilled += room;
             }
-            None if self.kept.len() > BASH_OUTPUT_LIMIT => {
+            None if self.kept.len() > self.limit => {
                 let (path, mut file) = create_temp("batchbox-bash").await?;
                 file.write_all(&self.kept).await?;
                 self.spilled = self.kept.len();
@@ -606,8 +609,8 @@ impl Output {
             }
             None => return Ok(()),
         }
-        if self.kept.len() > BASH_OUTPUT_LIMIT {
-            self.kept.drain(..self.kept.len() - half);
+        if self.kept.len() > self.limit {
+            self.kept.drain(..self.kept.len() - self.limit.div_ceil(2));
         }
         Ok(())
     }
@@ -617,13 +620,13 @@ impl Output {
         let Some((path, mut file)) = self.spill else { return Ok((String::from_utf8_lossy(&self.kept).into_owned(), None)) };
         // Flush so the script can read the whole file as soon as the call resolves.
         file.flush().await?;
-        let tail = &self.kept[self.kept.len().saturating_sub(BASH_OUTPUT_LIMIT / 2)..];
+        let tail = &self.kept[self.kept.len().saturating_sub(self.limit.div_ceil(2))..];
         // Cut on character boundaries: drop a partial character at the end of the head and the start of the tail.
         let head = match std::str::from_utf8(&self.head) {
             Err(e) if e.error_len().is_none() => &self.head[..e.valid_up_to()],
             _ => &self.head[..],
         };
-        let tail = &tail[tail.iter().take(4).position(|b| b & 0xC0 != 0x80).unwrap_or(0)..];
+        let tail = &tail[tail.iter().take(4).position(|b| b & 0xC0 != 0x80).unwrap_or(tail.len().min(4))..];
         let note = if self.spilled >= SPILL_LIMIT { "output truncated; the full output file stops at 256 MiB" } else { "output truncated" };
         let text = format!("{}\n[... {note} ...]\n{}", String::from_utf8_lossy(head), String::from_utf8_lossy(tail));
         Ok((text, Some(path)))
@@ -668,6 +671,10 @@ fn resolve_path(cwd: Option<&Path>, path: &str) -> PathBuf {
 
 async fn bash(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<Value, String> {
     let command = str_arg(args, "command")?;
+    let limit = positive_int_arg(args, "max_output_bytes")?.unwrap_or(BASH_OUTPUT_LIMIT);
+    if limit > MAX_BASH_OUTPUT {
+        return Err(format!("max_output_bytes must be at most {MAX_BASH_OUTPUT} (16 MiB)"));
+    }
     let run_dir = match args.get("cwd") {
         None | Some(Value::Null) => cwd.map(Path::to_path_buf),
         Some(Value::String(dir)) if !dir.is_empty() => Some(resolve_path(cwd, dir)),
@@ -695,7 +702,7 @@ async fn bash(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<Value, St
     let mut group = KillGroup(child.id());
     let mut stdout = child.stdout.take().ok_or("no stdout")?;
     let run = async {
-        let mut output = Output::default();
+        let mut output = Output { limit, ..Output::default() };
         let mut buf = vec![0u8; 64 * 1024];
         let status = loop {
             tokio::select! {

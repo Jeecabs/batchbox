@@ -731,6 +731,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bash_limits_apply_before_parsing_or_spawning() {
+        let code = r#"const r = await tools.bash({command: "printf '[1'; head -c 1100000 /dev/zero | tr '\\000' ' '; printf ']'", max_output_bytes: 2000000});
+            const small = await tools.bash({command: "printf abcdef", max_output_bytes: 5});
+            return [r.truncated, JSON.parse(r.output), small.output, await tools.read({path: small.full_output_path})]"#;
+        let result = run(code, Some(5000)).await.result.unwrap().value.unwrap();
+        assert_eq!(result, r#"[false,[1],"ab\n[... output truncated ...]\ndef","abcdef"]"#);
+        for limit in ["0", "1.5", "16777217"] {
+            let code = format!(r#"await tools.bash({{command: "true", max_output_bytes: {limit}}})"#);
+            assert!(run(&code, None).await.result.err().unwrap().contains("max_output_bytes"));
+        }
+    }
+
+    #[tokio::test]
     async fn reads_of_endless_files_and_misspelled_tools_fail_clearly() {
         let code = r#"return [
             await tools.read({ path: "/dev/zero" }).catch((e) => e.message),
