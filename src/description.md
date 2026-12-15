@@ -30,3 +30,4 @@ Built-in tools:
 - `tools.read({ path, offset?, limit? })`: resolves to the text of a regular file. `offset` is a 1-based line, `limit` a line count (streamed when set, so large spill files can be paginated).
 - `tools.write({ path, content })`: writes the file, creating parent directories.
 - `tools.edit({ path, old_string, new_string, replace_all? })`: replaces text; `old_string` must match exactly once unless `replace_all` is set.
+- Use `tools.edit({ path, edits: [{ old_string, new_string, replace_all? }, ...] })` for multiple replacements. Each sees earlier successful edits. Errors list zero-based indices. Nothing is written if any edit fails or the text exceeds 64 MiB.

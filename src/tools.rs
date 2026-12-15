@@ -83,10 +83,15 @@ fn builtins() -> Vec<Tool> {
         ),
         builtin(
             "edit",
-            "Replace old_string with new_string in a file. old_string must match exactly once unless replace_all is set.",
+            "Apply one replacement or an ordered edits array atomically. Each old_string must match exactly once unless replace_all is set.",
             "a confirmation string",
             Target::Edit,
-            json!({"type": "object", "required": ["path", "old_string", "new_string"], "properties": {
+            json!({"type": "object", "required": ["path"], "oneOf": [
+                {"required": ["old_string", "new_string"], "not": {"required": ["edits"]}},
+                {"required": ["edits"], "not": {"anyOf": [{"required": ["old_string"]}, {"required": ["new_string"]}, {"required": ["replace_all"]}]}}
+            ], "properties": {
+                "edits": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["old_string", "new_string"],
+                    "properties": {"old_string": {"type": "string"}, "new_string": {"type": "string"}, "replace_all": {"type": "boolean"}}}},
                 "path": {"type": "string"}, "old_string": {"type": "string"}, "new_string": {"type": "string"},
                 "replace_all": {"type": "boolean"}}}),
         ),
@@ -869,20 +874,58 @@ async fn write(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<String, 
     Ok(format!("Wrote {} bytes to {path}", content.len()))
 }
 
-async fn edit(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<String, String> {
-    let (path, old, new) = (str_arg(args, "path")?, str_arg(args, "old_string")?, str_arg(args, "new_string")?);
-    let replace_all = args.get("replace_all").and_then(Value::as_bool).unwrap_or(false);
+fn apply_edit(text: &mut String, args: &Map<String, Value>, path: &str) -> Result<usize, String> {
+    let (old, new) = (str_arg(args, "old_string")?, str_arg(args, "new_string")?);
+    let replace_all = match args.get("replace_all") {
+        None => false,
+        Some(value) => value.as_bool().ok_or("replace_all must be a boolean")?,
+    };
     if old.is_empty() {
         return Err("old_string must not be empty".into());
     }
-    let text = read_text(path, cwd).await?;
     let count = text.matches(old).count();
     match count {
         0 => return Err(format!("old_string not found in {path}")),
         n if n > 1 && !replace_all => return Err(format!("old_string matches {n} times in {path}; add context or set replace_all")),
         _ => {}
     }
-    let updated = text.replace(old, new);
+    // A short replace_all can otherwise expand exponentially across a batch.
+    let size = (text.len() - count * old.len()).saturating_add(count.saturating_mul(new.len()));
+    if size > READ_LIMIT {
+        return Err("edited text would exceed 64 MiB".into());
+    }
+    *text = text.replace(old, new);
+    Ok(count)
+}
+
+async fn edit(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<String, String> {
+    let path = str_arg(args, "path")?;
+    let edits = match args.get("edits") {
+        None => None,
+        Some(_) if ["old_string", "new_string", "replace_all"].iter().any(|key| args.contains_key(*key)) => {
+            return Err("edits cannot be combined with old_string, new_string or replace_all".into());
+        }
+        Some(Value::Array(items)) if !items.is_empty() => Some(items),
+        Some(_) => return Err("edits must be a non-empty array".into()),
+    };
+    let mut updated = read_text(path, cwd).await?;
+    let mut count = 0;
+    if let Some(items) = edits {
+        let mut errors = vec![];
+        for (index, item) in items.iter().enumerate() {
+            let result = item.as_object().ok_or_else(|| "expected an object".to_owned())
+                .and_then(|entry| apply_edit(&mut updated, entry, path));
+            match result {
+                Ok(n) => count += n,
+                Err(reason) => errors.push(format!("edits[{index}]: {reason}")),
+            }
+        }
+        if !errors.is_empty() {
+            return Err(errors.join("\n"));
+        }
+    } else {
+        count = apply_edit(&mut updated, args, path)?;
+    }
     let resolved = resolve_path(cwd, path);
     // Resolve symlinks so an atomic rename updates the target file instead of replacing the link.
     let target = tokio::fs::canonicalize(&resolved).await.unwrap_or(resolved);

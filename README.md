@@ -92,6 +92,7 @@ Scripts run as an async function body (top-level `await` and `return` work) with
 | `tools.read({ path, offset?, limit? })` | Read file text; `offset`/`limit` stream line-by-line for spill pagination. |
 | `tools.write({ path, content })` | Write file, creating parent directories. |
 | `tools.edit({ path, old_string, new_string, replace_all? })` | Atomic string replacement preserving permissions and symlinks. |
+| `tools.edit({ path, edits: [{ old_string, new_string, replace_all? }, ...] })` | Applies replacements in order in memory (64 MiB maximum). Writes once if all succeed, otherwise reports failing indices. |
 | `tools.mcp__<server>__<tool>(args)` | Call a downstream MCP tool. |
 | `text(v)`, `console.log(...)`, `return v`, `image(v)`, `exit()` | Emit text, JSON, or images; end script early. |
 | `store(key, value)`, `load(key)` | Session-scoped JSON state with optimistic concurrency. |

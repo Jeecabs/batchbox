@@ -940,6 +940,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn batch_edits_commit_once_or_report_all_failures() {
+        let path = std::env::temp_dir().join(format!("batchbox-batch-{}", std::process::id()));
+        std::fs::write(&path, "a a").unwrap();
+        let script = format!(r#"const path = {}; "#, json!(path));
+        let bad = r#"await tools.edit({path, edits: [
+            {old_string:"a", new_string:"b", replace_all:true},
+            {old_string:"b", new_string:"c"}, null, {old_string:"x", new_string:"y"}
+        ]})"#;
+        let outcome = run(&format!("{script}{bad}"), None).await;
+        let error = outcome.result.err().unwrap();
+        for index in 1..=3 {
+            assert!(error.contains(&format!("edits[{index}]")), "{error}");
+        }
+        assert!(summarize_calls(&outcome.calls).contains(&format!("edit (error): {path:?}")));
+        for invalid in ["edits: []", "old_string:'a', new_string:'x', edits:[{}]"] {
+            assert!(run(&format!("{script}await tools.edit({{path, {invalid}}})"), None).await.result.is_err());
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "a a");
+        let good = r#"await tools.edit({path, edits: [
+            {old_string:"a", new_string:"b", replace_all:true}, {old_string:"b b", new_string:"done"}
+        ]})"#;
+        run(&format!("{script}{good}"), None).await.result.unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "done");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
     async fn edit_is_atomic_preserves_permissions_and_follows_symlinks() {
         use std::os::unix::fs::{PermissionsExt, symlink};
         let dir = std::env::temp_dir().join(format!("batchbox-edit-test-{}", std::process::id()));
