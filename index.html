@@ -201,31 +201,33 @@
 
       <section id="example" class="example">
         <div class="page-width">
-          <h2><span id="read-count">2,458</span> lines in. <mark id="sent-count">1 line back.</mark></h2>
-          <p class="lead">Batchbox reads four Rust files in parallel. Only the matches enter your agent’s context.</p>
+          <h2>Find the line <mark>that matters.</mark></h2>
+          <p class="lead">Your agent can search across files and bring back just the lines it needs. That leaves room for the next question.</p>
 
           <div class="query">
+            <div class="presets" role="group" aria-label="Example questions" hidden>
+              <button data-query="Calls still running" aria-pressed="true"
+                data-reply="Batchbox cancels unfinished calls when your script ends. Await the call before returning.">What if I skip await?</button>
+              <button data-query="covers the whole call" aria-pressed="false"
+                data-reply="The clock starts when you call Batchbox. Time spent connecting to MCP servers counts too.">When does the timeout start?</button>
+              <button data-query="Resolve symlinks" aria-pressed="false"
+                data-reply="No. Batchbox edits the file the symlink points to and leaves the link intact.">Will an edit break a symlink?</button>
+            </div>
             <label class="search">
               <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
                 <circle cx="10" cy="10" r="7"/><path d="M15 15l7 7"/>
               </svg>
-              <input type="search" id="needle" aria-label="Search the Batchbox source code" spellcheck="false" autocapitalize="none" autocomplete="off" value="const MEMORY_LIMIT" placeholder="Search Rust files" disabled>
+              <input type="search" id="needle" aria-label="Search the Batchbox source code" spellcheck="false" autocapitalize="none" autocomplete="off" placeholder="Search the code" disabled>
             </label>
-            <div class="presets" hidden>
-              Try
-              <button data-query="const MEMORY_LIMIT">Memory limit</button>
-              <button data-query="timeout_ms">Timeouts</button>
-              <button data-query=".await">Await points</button>
-            </div>
           </div>
           <p id="search-error" hidden role="status">The source files couldn’t load. <a href="#example" id="retry">Try again</a></p>
 
           <div class="pipeline">
             <ul class="sources">
-              <li><span><span class="folder">src/</span>main.rs</span><small>931 lines</small></li>
-              <li><span><span class="folder">src/</span>tools.rs</span><small>910 lines</small></li>
-              <li class="hit"><span><span class="folder">src/</span>sandbox.rs</span><small>382 lines</small></li>
-              <li><span><span class="folder">tests/</span>integration.rs</span><small>235 lines</small></li>
+              <li><span><span class="folder">src/</span>main.rs</span></li>
+              <li><span><span class="folder">src/</span>tools.rs</span></li>
+              <li class="hit"><span><span class="folder">src/</span>sandbox.rs</span></li>
+              <li><span><span class="folder">tests/</span>integration.rs</span></li>
             </ul>
             <svg class="processor" viewBox="0 0 540 360" aria-hidden="true">
               <defs>
@@ -271,17 +273,16 @@
             </svg>
             <div class="answer">
               <div class="answer-heading">
-                <span class="agent" aria-hidden="true"></span>Agent receives
-                <span id="sent-bytes">65 bytes</span>
+                <span class="agent" aria-hidden="true"></span><span id="answer-label">Example reply</span>
                 <div class="browse" hidden>
                   <button aria-label="Previous match" id="previous"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13 3l-7 7 7 7"/></svg></button>
-                  <span id="position" aria-live="polite"></span>
                   <button aria-label="Next match" id="next"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3l7 7-7 7"/></svg></button>
                 </div>
               </div>
-              <div class="matches" tabindex="0" role="region" aria-label="Matching Rust code" aria-live="polite">
-                <div><a href="https://github.com/Jeecabs/batchbox/blob/main/src/sandbox.rs#L22">src/sandbox.rs:22</a>
-                  <code><mark>const MEMORY_LIMIT</mark>: usize = 256 * 1024 * 1024;</code>
+              <div class="matches" tabindex="0" role="region" aria-labelledby="answer-label" aria-live="polite">
+                <div class="excerpt">
+                  <p>Batchbox cancels unfinished calls when your script ends. Await the call before returning.</p>
+                  <a href="https://github.com/Jeecabs/batchbox/blob/main/src/sandbox.rs#L297">src/sandbox.rs:297</a>
                 </div>
               </div>
             </div>
@@ -289,12 +290,12 @@
 
           <details class="script">
             <summary>
-              <span id="volume">113,576 bytes → 65 bytes <span id="comparison">(99.94% smaller)</span></span>
-              <span class="disclosure">Batchbox script <svg viewBox="0 0 20 20" aria-hidden="true" stroke="currentColor" stroke-width="2"><path d="M0 10h20"/><path d="M10 0v20"/></svg></span>
+              See the Batchbox script
+              <svg viewBox="0 0 20 20" aria-hidden="true" stroke="currentColor" stroke-width="2"><path d="M0 10h20"/><path d="M10 0v20"/></svg>
             </summary>
             <div class="snippet">
               <pre><code id="script">// @options: {"max_output_tokens": 50000}
-<b>const</b> query = <mark>"const MEMORY_LIMIT"</mark>;
+<b>const</b> query = <mark>"Calls still running"</mark>;
 <b>const</b> paths = [
   <i>"src/main.rs"</i>, <i>"src/tools.rs"</i>,
   <i>"src/sandbox.rs"</i>, <i>"tests/integration.rs"</i>

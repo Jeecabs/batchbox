@@ -175,18 +175,19 @@ mark { background: var(--volt); color: var(--ink) }
 .example h2 { font-size: 6.1vw }
 .example h2 mark { display: inline-block; padding: 0 .14em .04em .08em; white-space: nowrap }
 .lead { margin-top: 1.5vw; text-wrap: balance; color: #45443f }
-.query, .search, .presets:not([hidden]), .answer-heading, .script summary, .disclosure {
+.query, .search, .presets:not([hidden]), .answer-heading, .script summary {
   display: flex;
   align-items: center;
 }
-.query { gap: 3vw; margin-top: 3vw }
+.query { justify-content: space-between; gap: 2vw; margin-top: 3vw }
 .search {
-  width: 45%;
-  gap: 1em;
+  width: 24%;
+  min-width: 194px;
+  gap: .65em;
   border: 1.5px solid;
-  padding-inline: 1.2em;
-  height: max(52px, 4.35vw);
-  font-size: max(1.3vw, 1rem);
+  padding-inline: .9em;
+  height: max(48px, 3.7vw);
+  font-size: max(1.2vw, 1rem);
 }
 .search:focus-within { outline: 2px solid; outline-offset: 3px }
 .search svg { width: 1.3em; height: 1.3em }
@@ -198,18 +199,21 @@ mark { background: var(--volt); color: var(--ink) }
   color: inherit;
   width: 100%;
   min-width: 0;
-  font: 1em var(--mono);
-  letter-spacing: -.04em;
+  font: inherit;
 }
-.presets { gap: 1.55vw; color: #57564e; font-size: max(1.25vw, 1rem) }
+.search input::placeholder { color: #55554d; opacity: 1 }
+.presets { gap: .55vw; font-size: max(1.34vw, 1rem) }
 .presets button {
   color: var(--ink);
-  min-height: 44px;
+  min-height: max(48px, 3.7vw);
   align-items: center;
+  padding-inline: 1.05em;
   font: inherit;
-  text-decoration: underline;
-  text-underline-offset: .3em;
+  letter-spacing: -.015em;
+  border: 1px solid #b7b5ad;
 }
+.presets button[aria-pressed="true"] { background: var(--ink); color: var(--volt); border-color: var(--ink) }
+.presets button:focus-visible { outline-color: var(--ink) }
 #search-error { margin-top: 1em }
 
 .pipeline {
@@ -229,7 +233,6 @@ mark { background: var(--volt); color: var(--ink) }
 .sources li { align-self: center }
 .sources span { font: max(1.13vw, .85rem) var(--mono); letter-spacing: -.055em }
 .sources .hit > span { background: var(--volt); box-shadow: .22em 0 var(--volt), -.22em 0 var(--volt) }
-.sources small { display: block; margin-top: .25em; font-size: max(1.15vw, .9rem); color: #626159 }
 .processor { width: 100%; overflow: visible }
 .elbow { display: none }
 .scan { clip-path: inset(0 100% 0 0) fill-box }
@@ -248,8 +251,7 @@ mark { background: var(--volt); color: var(--ink) }
 }
 .agent { display: grid; place-items: center; width: 1.6em; height: 1.6em; background: var(--bone) }
 .agent::before { content: ""; width: .32em; height: .42em; border-inline: .16em solid var(--ink) }
-#sent-bytes, .browse { margin-left: auto; font: .77em var(--mono); letter-spacing: -.05em; color: var(--volt) }
-.browse:not([hidden]) { display: flex; align-items: center; margin-block: -16px; margin-right: -12px }
+.browse:not([hidden]) { display: flex; align-items: center; margin: -9px -12px -9px auto }
 .browse button { width: 44px; height: 44px; place-items: center; color: var(--bone) }
 .browse svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 2 }
 .matches {
@@ -261,23 +263,23 @@ mark { background: var(--volt); color: var(--ink) }
 }
 .matches > div { padding-block: 1.35em; overflow-wrap: anywhere }
 .matches a { color: var(--grey); font-size: .92em }
+.matches .excerpt p { font: 400 max(1.55vw, 1.1rem)/1.3 Apfel, sans-serif; letter-spacing: -.015em; text-wrap: pretty }
+.excerpt a { display: inline-block; margin-top: 1em; color: var(--volt) }
 .matches code { display: block; margin-top: .65em; font-size: 1.06em; line-height: 1.6; white-space: pre-wrap }
 .matches mark { padding: .08em 0 }
 .script { border-top: 1px solid #aaa89f }
 .script summary {
   justify-content: space-between;
   gap: 1em;
-  padding-top: 1.5vw;
+  padding-block: max(12px, 1.5vw);
   font-size: max(1.35vw, 1rem);
   cursor: pointer;
   list-style: none;
 }
 .script summary::-webkit-details-marker { display: none }
-.disclosure { gap: .65em; min-height: 44px; flex: none }
-.disclosure svg { width: .95em; height: .95em }
-.script[open] .disclosure path:last-child { display: none }
+.script summary svg { width: .95em; height: .95em }
+.script[open] summary path:last-child { display: none }
 .script .snippet { padding: 2vw; margin-bottom: 0 }
-#volume { font: max(1.04vw, .85rem)/1.6 var(--mono); letter-spacing: -.045em }
 .install h2 { display: flex; gap: 4vw; align-items: center }
 .stripes { stroke: var(--volt); width: 37vw; flex: 1 }
 .install p { color: var(--grey); margin-top: .7em }
@@ -315,7 +317,8 @@ video { width: 100%; height: auto; display: block; background: var(--ink) }
 @media (hover: hover) and (pointer: fine) {
   nav a:hover, footer a:hover, .watch:hover, .copy:hover, dialog button:hover, .trust a:hover { color: var(--volt) }
   .primary:hover { background: var(--bone) }
-  .presets button:hover, .script summary:hover .disclosure { text-decoration-thickness: 2px; text-decoration-line: underline }
+  .presets button[aria-pressed="false"]:hover { border-color: var(--ink) }
+  .script summary:hover { text-decoration: underline; text-underline-offset: .2em }
   .matches a:hover, .browse button:hover { color: var(--volt) }
   .inline:hover { color: var(--bone) }
 }
@@ -370,13 +373,19 @@ video { width: 100%; height: auto; display: block; background: var(--ink) }
   .pipeline { grid-template-columns: 23% 39% 38% }
   .answer-heading { gap: .5em; font-size: .92rem }
   .browse button { width: 34px }
-  .browse { font-size: .72em }
-  .matches { height: 129px }
-  .query { gap: 2vw }
-  .search { width: 41% }
+  .matches { height: 142px }
+  .matches .excerpt p { font-size: 1rem }
+  .query { gap: 1vw }
+  .presets button { padding-inline: .65em }
   .snippet { padding: 18px }
   .script code { font-size: .8rem }
   .install p { font-size: 1.1rem }
+}
+@media (max-width: 960px) {
+  .query { margin-top: 24px; display: block }
+  .search { width: 100% }
+  .presets { gap: 6px; margin-bottom: 8px }
+  .presets button { flex: auto }
 }
 @media (max-width: 840px) {
   .actions { font-size: .94rem }
@@ -385,15 +394,11 @@ video { width: 100%; height: auto; display: block; background: var(--ink) }
   .columns { margin-top: 36px }
   .lead { margin-top: 20px }
   .example, .install { padding-block: 60px }
-  .query { margin-top: 24px; display: block }
-  .search { width: 100% }
-  .presets { gap: 1.25em; margin-top: .35em }
   .pipeline { grid-template-columns: 34% 66%; margin-block: 24px }
   .elbow { display: block }
   .outlet { display: none }
   .answer { grid-column: 1 / -1; margin: 0; padding-inline: 20px }
   .browse button { width: 44px }
-  .matches { height: 142px }
   .script .snippet { padding: 18px }
   .snippet { margin-block: 16px 4px }
   .install .trust { margin-top: 38px }
@@ -416,18 +421,14 @@ video { width: 100%; height: auto; display: block; background: var(--ink) }
   .stripes { display: none }
   .lead { font-size: 1.1rem }
   .example h2 mark { display: table; margin-left: -.08em; margin-top: .1em }
-  .presets { gap: 3.2vw; font-size: .95rem }
-  .presets button { font-size: clamp(.83rem, 3.6vw, 1rem) }
+  .presets { font-size: 1rem; flex-direction: column }
+  .presets button { width: 100%; min-height: 44px; padding-inline: 1em; text-align: left }
   .pipeline { grid-template-columns: 35% 65%; margin-top: 10px }
   .sources li { line-height: 1.08 }
   .sources .folder { display: none }
   .sources span { font-size: clamp(.66rem, 3vw, .9rem) }
-  .sources small { font-size: clamp(.75rem, 3vw, .95rem); margin-top: 0 }
   .answer { padding-inline: 16px }
   .matches { font-size: .79rem }
-  .script summary { padding-top: .85em }
-  #volume { font-size: .73rem; max-width: 29ch }
-  #volume span { display: block }
   code, .script code { font-size: clamp(.74rem, 2.75vw, .9rem) }
   .snippet { padding: 16px }
   .snippet .copy { margin-left: 0 }
@@ -441,13 +442,8 @@ video { width: 100%; height: auto; display: block; background: var(--ink) }
   .primary { padding-inline: .85em }
   .masthead { font-size: .92rem }
   .github { min-width: 24px }
-  .presets { gap: 0 2.8vw; font-size: .84rem }
-  .presets button { font-size: .8rem }
   .pipeline { grid-template-columns: 38% 62% }
-  .disclosure { font-size: .9rem }
   .answer-heading { font-size: .9rem }
   .browse button { width: 34px }
-  .browse { font-size: .72em }
-  .sources small { display: none }
   h3 { font-size: 1.4rem }
 }

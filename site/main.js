@@ -24,8 +24,6 @@ const results = document.querySelector(".matches");
 const sources = document.querySelectorAll(".sources li");
 const presets = document.querySelector(".presets");
 const error = document.querySelector("#search-error");
-const formatter = new Intl.NumberFormat("en-GB");
-const encoder = new TextEncoder();
 
 async function readSource(row) {
   const path = row.querySelector("span").textContent;
@@ -34,14 +32,24 @@ async function readSource(row) {
   const source = await response.text();
   const lines = source.split("\n");
   if (lines.at(-1) === "") lines.pop();
-  return { row, path, lines, bytes: encoder.encode(source).length };
+  return { row, path, lines };
 }
 
-function renderMatch({ path, number, text, query }) {
+function renderMatch({ path, number, text, query, reply }) {
   const match = document.createElement("div");
   const link = document.createElement("a");
   link.href = "https://github.com/Jeecabs/batchbox/blob/main/" + path + "#L" + number;
   link.textContent = path + ":" + number;
+
+  // Each example pairs a written reply with the source line that supports it.
+  if (reply) {
+    match.className = "excerpt";
+    const answer = document.createElement("p");
+    answer.textContent = reply;
+    link.title = text;
+    match.append(answer, link);
+    return match;
+  }
   const code = document.createElement("code");
   const index = text.indexOf(query);
   if (index === -1 || !query) {
@@ -56,18 +64,11 @@ function renderMatch({ path, number, text, query }) {
 }
 
 function setUpSearch(files) {
-  const totalLines = files.reduce((sum, file) => sum + file.lines.length, 0);
-  const totalBytes = files.reduce((sum, file) => sum + file.bytes, 0);
-  document.querySelector("#read-count").textContent = formatter.format(totalLines);
-  for (const { row, lines } of files) {
-    row.querySelector("small").textContent = formatter.format(lines.length) + " lines";
-  }
   const scan = document.querySelector(".scan");
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const browse = document.querySelector(".browse");
-  const sentBytes = document.querySelector("#sent-bytes");
-  const position = document.querySelector("#position");
-  const comparison = document.querySelector("#comparison");
+  const questions = presets.querySelectorAll("button");
+  let selected = presets.querySelector('[aria-pressed="true"]');
   let matches = [];
   let current = 0;
 
@@ -79,7 +80,6 @@ function setUpSearch(files) {
       return;
     }
     current = (index + matches.length) % matches.length;
-    position.textContent = (current + 1) + "/" + matches.length;
     results.replaceChildren(renderMatch(matches.at(current)));
     results.scrollTop = 0;
   }
@@ -98,28 +98,23 @@ function setUpSearch(files) {
   });
 
   function search() {
-    const query = needle.value;
+    const query = needle.value || selected.dataset.query;
+    const reply = needle.value ? null : selected.dataset.reply;
+    document.querySelector("#answer-label").textContent = reply ? "Example reply" : "Matching code";
+    for (const question of questions) {
+      question.setAttribute("aria-pressed", String(!needle.value && question === selected));
+    }
     matches = [];
     for (const { row, path, lines } of files) {
       const start = matches.length;
       lines.forEach((line, index) => {
         if (!line.includes(query)) return;
-        matches.push({ path, number: index + 1, text: line.trim(), query });
+        matches.push({ path, number: index + 1, text: line.trim(), query, reply });
       });
       row.classList.toggle("hit", matches.length > start);
     }
 
-    const output = matches.map(({ path, number, text }) => path + ":" + number + ": " + text).join("\n");
-    const size = encoder.encode(output).length;
-    const bytes = formatter.format(size);
-    const difference = Math.abs(100 * (size - totalBytes) / totalBytes).toFixed(2);
-    comparison.textContent = size === totalBytes ? "" : "(" + difference + "% " + (size < totalBytes ? "smaller" : "larger") + ")";
-    const count = formatter.format(matches.length);
     document.querySelector("#script mark").textContent = JSON.stringify(query);
-    document.querySelector("#sent-count").textContent = count + (matches.length === 1 ? " line back." : " lines back.");
-    document.querySelector("#volume").replaceChildren(formatter.format(totalBytes) + " bytes → " + bytes + " bytes ", comparison);
-    sentBytes.textContent = bytes + " bytes";
-    sentBytes.hidden = matches.length > 1;
     browse.hidden = matches.length <= 1;
     showMatch(0);
   }
@@ -139,9 +134,10 @@ function setUpSearch(files) {
   presets.hidden = false;
   needle.addEventListener("input", search);
   needle.addEventListener("search", runSignal);
-  for (const button of presets.querySelectorAll("button")) {
+  for (const button of questions) {
     button.addEventListener("click", () => {
-      needle.value = button.dataset.query;
+      selected = button;
+      needle.value = "";
       search();
       runSignal();
     });
