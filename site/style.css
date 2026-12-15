@@ -113,7 +113,6 @@ h1 span { color: var(--volt) }
 .primary svg { width: 1.18em; height: 1.18em }
 .watch { gap: .6em }
 .watch svg { width: 1.5em; height: 1.5em }
-.watch span { font: .66em var(--mono); color: var(--grey) }
 .illustration {
   position: relative;
   margin-inline: -3.6vw calc(-1 * var(--gutter));
@@ -306,7 +305,6 @@ video { width: 100%; height: auto; display: block; background: var(--ink) }
 }
 @media (max-width: 840px) {
   .actions { font-size: .94rem }
-  .watch span { display: none }
   .intro p { font-size: 1.08rem }
   .example .columns, .install .columns { grid-template-columns: minmax(0, 1fr); gap: 40px }
   .columns { margin-top: 36px }
@@ -330,7 +328,6 @@ video { width: 100%; height: auto; display: block; background: var(--ink) }
   .intro p { font-size: clamp(1.12rem, 4.6vw, 1.6rem); width: 100%; margin-block: 5vw 6vw }
   .actions { font-size: clamp(.97rem, 3.6vw, 1.2rem); gap: 5.5vw; margin: 0 }
   .watch { gap: .6em }
-  .watch span { display: inline }
   .illustration { margin: 4vw calc(-1 * var(--gutter)) 0 }
   h2 { font-size: 11vw }
   .stripes { display: none }
@@ -346,7 +343,6 @@ video { width: 100%; height: auto; display: block; background: var(--ink) }
 @media (max-width: 385px) {
   .brand { font-size: 6.85vw }
   nav { gap: 4vw }
-  .watch span { display: none }
   .actions { gap: 4vw; font-size: .9rem }
   .primary { padding-inline: .85em }
   .files-read { font-size: .76rem }
