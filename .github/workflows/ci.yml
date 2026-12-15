@@ -37,6 +37,9 @@ jobs:
       - name: Unit & integration tests
         run: cargo test --locked
 
+      - name: Test installer upgrades and rollback
+        run: sh tests/install.sh
+
       - name: Verify crate packaging
         if: matrix.os == 'ubuntu-latest'
         run: cargo package --list --locked

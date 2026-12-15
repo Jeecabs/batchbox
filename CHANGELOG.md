@@ -5,6 +5,17 @@ All notable changes to `batchbox` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-15
+
+### Added
+- Apply several replacements to one file with `tools.edit({ path, edits })`. If any fail, the error lists their indices and the file stays unchanged.
+- Request up to 16 MiB of Bash output with `max_output_bytes`. The default remains 1 MiB.
+- Failure summaries list affected file paths by outcome so you can check partial batches.
+
+### Fixed
+- Writes replace files atomically and preserve existing permissions. Writes and edits clean up temporary files on cancellation. Dangling symlinks are rejected.
+- The installer verifies the downloaded binary before replacing an existing copy and warns when another copy takes precedence on PATH.
+
 ## [0.1.0] - 2026-12-13
 
 ### Added

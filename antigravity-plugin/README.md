@@ -10,7 +10,7 @@ Install the `batchbox` binary (prebuilt binaries for macOS and Linux are availab
 curl -fsSL https://github.com/Jeecabs/batchbox/releases/latest/download/install.sh | sh
 ```
 
-Or via `cargo-binstall` (`cargo binstall batchbox`) or from source (`cargo install --git https://github.com/Jeecabs/batchbox`).
+To update, repeat the same install command and restart Antigravity. The plugin launches a separate binary. Set `BATCHBOX_BIN` to its absolute path if you have multiple copies. See [updates and rollback](../README.md#updates-and-rollback) for source installs and version pinning.
 
 ## Install
 

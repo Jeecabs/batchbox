@@ -17,7 +17,7 @@ else
 fi
 
 if [ -z "$BIN" ] || [ ! -x "$BIN" ]; then
-  echo "batchbox binary not found on PATH (~/.cargo/bin, ~/.local/bin, /opt/homebrew/bin). Install from https://github.com/Jeecabs/batchbox/releases or run: cargo binstall batchbox" >&2
+  echo "Install Batchbox from https://github.com/Jeecabs/batchbox#install or set BATCHBOX_BIN to the installed executable." >&2
   exit 127
 fi
 

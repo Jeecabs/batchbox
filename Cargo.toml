@@ -1,6 +1,6 @@
 [package]
 name = "batchbox"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.98"
 description = "MCP server that runs sandboxed JavaScript scripts to batch, parallelize, and filter tool calls for any MCP coding agent"
