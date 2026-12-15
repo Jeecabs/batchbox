@@ -75,7 +75,7 @@ fn builtins() -> Vec<Tool> {
         ),
         builtin(
             "write",
-            "Write a file, creating parent directories.",
+            "Atomically write a file, creating parent directories and following existing symlinks.",
             "a confirmation string",
             Target::Write,
             json!({"type": "object", "required": ["path", "content"], "properties": {
@@ -772,15 +772,18 @@ const READ_LIMIT: usize = 64 * 1024 * 1024;
 /// /dev/zero never ends and a FIFO can block forever, and a started read cannot be cancelled, so
 /// either would hold the server's memory or a thread past the script.
 async fn read_text(path: &str, cwd: Option<&Path>) -> Result<String, String> {
-    let resolved = resolve_path(cwd, path);
-    let meta = tokio::fs::metadata(&resolved).await.map_err(|e| format!("{path}: {e}"))?;
+    read_resolved(path, &resolve_path(cwd, path)).await
+}
+
+async fn read_resolved(path: &str, resolved: &Path) -> Result<String, String> {
+    let meta = tokio::fs::metadata(resolved).await.map_err(|e| format!("{path}: {e}"))?;
     if !meta.is_file() {
         return Err(format!("{path} is not a regular file; use bash for directories, devices, and pipes"));
     }
     if meta.len() > READ_LIMIT as u64 {
         return Err(format!("{path} is {} bytes, past the 64 MiB limit; pass offset/limit or use bash (head, sed, grep) on large files", meta.len()));
     }
-    tokio::fs::read_to_string(&resolved).await.map_err(|e| match e.kind() {
+    tokio::fs::read_to_string(resolved).await.map_err(|e| match e.kind() {
         std::io::ErrorKind::InvalidData => format!("{path} is not UTF-8 text; use bash (base64, xxd) for binary files"),
         _ => format!("{path}: {e}"),
     })
@@ -870,8 +873,28 @@ async fn write(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<String, 
     if let Some(parent) = resolved.parent().filter(|p| !p.as_os_str().is_empty()) {
         tokio::fs::create_dir_all(parent).await.map_err(|e| format!("{path}: {e}"))?;
     }
-    tokio::fs::write(&resolved, content).await.map_err(|e| format!("{path}: {e}"))?;
+    let (target, perms) = match tokio::fs::symlink_metadata(&resolved).await {
+        Ok(_) => {
+            let (target, perms) = existing_target(&resolved).await.map_err(|e| format!("{path}: {e}"))?;
+            (target, Some(perms))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (resolved, None),
+        Err(e) => return Err(format!("{path}: {e}")),
+    };
+    atomic_write(&target, content.as_bytes(), perms).await.map_err(|e| format!("{path}: {e}"))?;
     Ok(format!("Wrote {} bytes to {path}", content.len()))
+}
+
+/// Resolve before reading so a later link change cannot redirect the commit.
+/// Rename only checks the directory, so check write access without truncating.
+async fn existing_target(path: &Path) -> std::io::Result<(PathBuf, std::fs::Permissions)> {
+    let target = tokio::fs::canonicalize(path).await?;
+    let meta = tokio::fs::metadata(&target).await?;
+    if !meta.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    tokio::fs::OpenOptions::new().write(true).open(&target).await?;
+    Ok((target, meta.permissions()))
 }
 
 fn apply_edit(text: &mut String, args: &Map<String, Value>, path: &str) -> Result<usize, String> {
@@ -908,7 +931,8 @@ async fn edit(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<String, S
         Some(Value::Array(items)) if !items.is_empty() => Some(items),
         Some(_) => return Err("edits must be a non-empty array".into()),
     };
-    let mut updated = read_text(path, cwd).await?;
+    let (target, perms) = existing_target(&resolve_path(cwd, path)).await.map_err(|e| format!("{path}: {e}"))?;
+    let mut updated = read_resolved(path, &target).await?;
     let mut count = 0;
     if let Some(items) = edits {
         let mut errors = vec![];
@@ -926,11 +950,7 @@ async fn edit(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<String, S
     } else {
         count = apply_edit(&mut updated, args, path)?;
     }
-    let resolved = resolve_path(cwd, path);
-    // Resolve symlinks so an atomic rename updates the target file instead of replacing the link.
-    let target = tokio::fs::canonicalize(&resolved).await.unwrap_or(resolved);
-    let perms = tokio::fs::metadata(&target).await.ok().map(|m| m.permissions());
-    atomic_write(&target, updated.as_bytes(), perms).await.map_err(|e| format!("{path}: {e}"))?;
+    atomic_write(&target, updated.as_bytes(), Some(perms)).await.map_err(|e| format!("{path}: {e}"))?;
     Ok(format!("Edited {path} ({count} replacement{})", if count == 1 { "" } else { "s" }))
 }
 
@@ -939,13 +959,13 @@ async fn edit(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<String, S
 struct PendingFile(Option<PathBuf>);
 
 impl PendingFile {
-    async fn create(target: &Path) -> std::io::Result<(Self, tokio::fs::File)> {
+    async fn create(target: &Path, mode: u32) -> std::io::Result<(Self, tokio::fs::File)> {
         use std::os::unix::fs::OpenOptionsExt;
         let parent = target.parent().unwrap_or_else(|| Path::new("."));
         let seq = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
         let tmp = parent.join(format!(".batchbox-edit-{}-{seq:x}.tmp", std::process::id()));
         tokio::task::spawn_blocking(move || {
-            let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+            let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&tmp)?;
             Ok((Self(Some(tmp)), tokio::fs::File::from_std(file)))
         }).await?
     }
@@ -954,6 +974,7 @@ impl PendingFile {
         tokio::task::spawn_blocking(move || {
             std::fs::rename(self.0.as_ref().expect("pending file should own its temporary path"), target)?;
             self.0 = None;
+            drop(self);
             Ok(())
         }).await?
     }
@@ -968,7 +989,9 @@ impl Drop for PendingFile {
 }
 
 async fn atomic_write(target: &Path, bytes: &[u8], perms: Option<std::fs::Permissions>) -> std::io::Result<()> {
-    let (pending, mut file) = PendingFile::create(target).await?;
+    // New files use normal creation permissions subject to umask.
+    let mode = if perms.is_some() { 0o600 } else { 0o666 };
+    let (pending, mut file) = PendingFile::create(target, mode).await?;
     file.write_all(bytes).await?;
     file.flush().await?;
     if let Some(perms) = perms {
@@ -992,7 +1015,7 @@ mod tests {
         let task = tokio::spawn({
             let target = target.clone();
             async move {
-                let (_pending, mut file) = PendingFile::create(&target).await.unwrap();
+                let (_pending, mut file) = PendingFile::create(&target, 0o600).await.unwrap();
                 file.write_all(b"partial").await.unwrap();
                 ready.send(()).unwrap();
                 std::future::pending::<()>().await;

@@ -967,6 +967,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn atomic_write_creates_parents_and_preserves_links_and_modes() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = std::env::temp_dir().join(format!("batchbox-write-test-{}", std::process::id()));
+        let target = dir.join("nested/file");
+        let link = dir.join("link");
+        let write = |path: &std::path::Path, content: &str| format!("await tools.write({})", json!({ "path": path, "content": content }));
+        run(&write(&target, "first"), None).await.result.unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "first");
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o751)).unwrap();
+        symlink("nested/file", &link).unwrap();
+        run(&write(&link, "second"), None).await.result.unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "second");
+        assert_eq!(std::fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o751);
+        std::fs::remove_file(target).unwrap();
+        assert!(run(&write(&link, "third"), None).await.result.is_err());
+        assert!(link.is_symlink());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn edit_is_atomic_preserves_permissions_and_follows_symlinks() {
         use std::os::unix::fs::{PermissionsExt, symlink};
         let dir = std::env::temp_dir().join(format!("batchbox-edit-test-{}", std::process::id()));

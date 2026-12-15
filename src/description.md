@@ -28,6 +28,6 @@ Built-in tools:
 - `tools.bash({ command, cwd?, timeout?, max_output_bytes? })` runs bash in the working directory (or relative to it in `cwd`) with stderr merged into stdout. `timeout` is in seconds. Resolves to `{ output, truncated, full_output_path?, exit_code, wall_time_seconds }` even for non-zero exit codes.
 - Check `res.truncated` before `JSON.parse(res.output)`. `max_output_bytes` defaults to 1 MiB and accepts positive integers up to 16 MiB. Larger output keeps the start and end. Read the first 256 MiB saved to disk with `await tools.read({ path: res.full_output_path })` for files up to 64 MiB, or page by line with `offset` and `limit`.
 - `tools.read({ path, offset?, limit? })`: resolves to the text of a regular file. `offset` is a 1-based line, `limit` a line count (streamed when set, so large spill files can be paginated).
-- `tools.write({ path, content })`: writes the file, creating parent directories.
+- `tools.write({ path, content })` writes atomically, creating parent directories and preserving existing permissions. It follows symlinks and rejects dangling links.
 - `tools.edit({ path, old_string, new_string, replace_all? })`: replaces text; `old_string` must match exactly once unless `replace_all` is set.
 - Use `tools.edit({ path, edits: [{ old_string, new_string, replace_all? }, ...] })` for multiple replacements. Each sees earlier successful edits. Errors list zero-based indices. Nothing is written if any edit fails or the text exceeds 64 MiB.
