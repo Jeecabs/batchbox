@@ -934,29 +934,80 @@ async fn edit(args: &Map<String, Value>, cwd: Option<&Path>) -> Result<String, S
     Ok(format!("Edited {path} ({count} replacement{})", if count == 1 { "" } else { "s" }))
 }
 
-/// Write `bytes` to a sibling temp file and rename over `target` so cancellation mid-write cannot
-/// leave an edited file truncated.
-async fn atomic_write(target: &Path, bytes: &[u8], perms: Option<std::fs::Permissions>) -> std::io::Result<()> {
-    let parent = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-    let seq = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-    let tmp = parent.join(format!(".batchbox-edit-{}-{seq:x}.tmp", std::process::id()));
-    let write_res = async {
-        let mut opts = tokio::fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        opts.mode(0o600);
-        let mut file = opts.open(&tmp).await?;
-        file.write_all(bytes).await?;
-        file.flush().await?;
-        drop(file);
-        if let Some(perms) = perms {
-            tokio::fs::set_permissions(&tmp, perms).await?;
+/// Own the temporary name from exclusive creation until rename. Both operations run
+/// with the guard on the blocking thread, even if the awaiting task is cancelled.
+struct PendingFile(Option<PathBuf>);
+
+impl PendingFile {
+    async fn create(target: &Path) -> std::io::Result<(Self, tokio::fs::File)> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let parent = target.parent().unwrap_or_else(|| Path::new("."));
+        let seq = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+        let tmp = parent.join(format!(".batchbox-edit-{}-{seq:x}.tmp", std::process::id()));
+        tokio::task::spawn_blocking(move || {
+            let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+            Ok((Self(Some(tmp)), tokio::fs::File::from_std(file)))
+        }).await?
+    }
+
+    async fn commit(mut self, target: PathBuf) -> std::io::Result<()> {
+        tokio::task::spawn_blocking(move || {
+            std::fs::rename(self.0.as_ref().expect("pending file should own its temporary path"), target)?;
+            self.0 = None;
+            Ok(())
+        }).await?
+    }
+}
+
+impl Drop for PendingFile {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
         }
-        tokio::fs::rename(&tmp, target).await
     }
-    .await;
-    if write_res.is_err() {
-        let _ = tokio::fs::remove_file(&tmp).await;
+}
+
+async fn atomic_write(target: &Path, bytes: &[u8], perms: Option<std::fs::Permissions>) -> std::io::Result<()> {
+    let (pending, mut file) = PendingFile::create(target).await?;
+    file.write_all(bytes).await?;
+    file.flush().await?;
+    if let Some(perms) = perms {
+        file.set_permissions(perms).await?;
     }
-    write_res
+    drop(file);
+    pending.commit(target.to_owned()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cancelling_a_staged_write_removes_only_its_temp_file() {
+        let dir = std::env::temp_dir().join(format!("batchbox-cancel-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let target = dir.join("original");
+        std::fs::write(&target, "original").unwrap();
+        let (ready, staged) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn({
+            let target = target.clone();
+            async move {
+                let (_pending, mut file) = PendingFile::create(&target).await.unwrap();
+                file.write_all(b"partial").await.unwrap();
+                ready.send(()).unwrap();
+                std::future::pending::<()>().await;
+            }
+        });
+        staged.await.unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "original");
+        assert!(atomic_write(&dir.join("original"), b"done", None).await.is_ok());
+        let folder = dir.join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(atomic_write(&folder, b"bad", None).await.is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
