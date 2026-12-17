@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use rmcp::model::CallToolRequestParams;
+use rmcp::model::{CallToolRequestParams, ToolAnnotations};
 use rmcp::service::RunningService;
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
@@ -28,6 +28,7 @@ enum Target {
 }
 
 struct Tool {
+    annotations: Option<ToolAnnotations>,
     name: String,
     description: String,
     schema: Value,
@@ -46,8 +47,20 @@ pub struct Registry {
 
 const MCP_RETURNS: &str = "the MCP CallToolResult { content, structuredContent?, isError? }";
 
+/// A script can run arbitrary shell commands, even with no downstream servers.
+pub fn script_annotations() -> ToolAnnotations {
+    ToolAnnotations::new().read_only(false).destructive(true).idempotent(false).open_world(true)
+}
+
 fn builtin(name: &str, description: &str, returns: &'static str, target: Target, schema: Value) -> Tool {
-    Tool { name: name.into(), description: description.into(), schema, returns, namespace: None, target }
+    let annotations = match target {
+        Target::Bash => script_annotations(),
+        Target::Read => ToolAnnotations::new().read_only(true).destructive(false).idempotent(true).open_world(false),
+        // Even identical writes replace the inode. Edits can match their own replacement.
+        Target::Write | Target::Edit => ToolAnnotations::new().read_only(false).destructive(true).idempotent(false).open_world(false),
+        Target::Mcp(..) => unreachable!("downstream tools supply their own annotations"),
+    };
+    Tool { name: name.into(), description: description.into(), schema, returns, namespace: None, target, annotations: Some(annotations) }
 }
 
 fn builtins() -> Vec<Tool> {
@@ -233,6 +246,7 @@ impl Registry {
             namespaces.push(json!({"name": server, "instructions": instructions}));
             for tool in remote.iter().filter(|tool| tool_allowed(config, &tool.name)) {
                 tools.push(Tool {
+                    annotations: tool.annotations.clone(),
                     name: format!("mcp__{server}__{}", tool.name),
                     description: tool.description.as_deref().unwrap_or_default().into(),
                     schema: Value::Object((*tool.input_schema).clone()),
@@ -244,7 +258,10 @@ impl Registry {
         }
         let tools_json = tools
             .iter()
-            .map(|t| json!({"name": t.name, "description": t.description, "schema": t.schema, "returns": t.returns, "namespace": t.namespace}))
+            .map(|t| json!({
+                "name": t.name, "description": t.description, "schema": t.schema,
+                "returns": t.returns, "namespace": t.namespace, "annotations": t.annotations,
+            }))
             .collect::<Vec<_>>();
         Registry { tools_json: Value::Array(tools_json).to_string(), namespaces_json: Value::Array(namespaces).to_string(), tools, connections }
     }

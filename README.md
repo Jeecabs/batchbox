@@ -114,6 +114,8 @@ Scripts run as an async function body (top-level `await` and `return` work) with
 | `store(key, value)`, `load(key)` | Session-scoped JSON state with optimistic concurrency. |
 | `ALL_TOOLS`, `searchTools(q, opts?)`, `describeTool(name)`, `describeNamespace(name)` | BM25 discovery and schema inspection for configured tools. |
 
+Hosts see one MCP tool, `batchbox`. Its annotations warn that scripts can change or destroy data, have additional effects on retry and interact with external services. Scripts can inspect each helper’s hints through `ALL_TOOLS`, `searchTools()` or `describeTool()`. Downstream servers may omit hints or supply inaccurate ones.
+
 **Sandbox & security:** fresh QuickJS VM per call (`256 MB` heap, `64 MiB` output cap, no Node APIs, direct disk, sockets, or timers). Approving `batchbox` approves everything its scripts call via `tools.*`; allow it only where you trust shell and file access. See [SECURITY.md](SECURITY.md).
 
 ## Development

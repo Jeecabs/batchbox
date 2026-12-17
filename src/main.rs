@@ -423,7 +423,8 @@ impl ServerHandler for Server {
         let schema = json!({"type": "object", "required": ["code"], "properties": {"code": {"type": "string",
             "description": "Raw JavaScript source. Top-level await and return work. May start with a `// @options: {\"max_output_tokens\": 1000}` line."}}});
         let Value::Object(schema) = schema else { unreachable!() };
-        let tools = ListToolsResult::with_all_items(vec![Tool::new("batchbox", self.description(), schema)]);
+        let tool = Tool::new("batchbox", self.description(), schema).with_annotations(tools::script_annotations());
+        let tools = ListToolsResult::with_all_items(vec![tool]);
         // Protocol 2026-07-28 requires cache hints on list results; earlier versions must omit them.
         // Versions are dates, so string order is release order.
         let needs_hints = context.protocol_version().is_some_and(|v| v.to_string().as_str() >= "2026-07-28");
@@ -728,6 +729,30 @@ mod tests {
         let half = format!("\"{}\"", "x".repeat(600_000));
         assert!(server.commit(&snapshot, finished(&[], "a", &half)).is_ok());
         assert!(server.commit(&snapshot, finished(&[], "b", &half)).unwrap_err().contains("store is full"));
+    }
+
+    #[tokio::test]
+    async fn discovery_reports_the_capabilities_of_each_builtin() {
+        let code = r#"
+            const hints = {};
+            for (const { name, annotations } of ALL_TOOLS) {
+                const match = (await searchTools(name)).find(tool => tool.name === name);
+                const expected = JSON.stringify(annotations);
+                if (JSON.stringify(match.annotations) !== expected || !(await describeTool(name)).includes(expected))
+                    throw new Error("Inconsistent annotations for " + name);
+                hints[name] = annotations;
+            }
+            return hints;
+        "#;
+        let value = run(code, Some(5000)).await.result.unwrap().value.unwrap();
+        let hints: Value = serde_json::from_str(&value).unwrap();
+        let mutation = json!({"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false});
+        assert_eq!(hints, json!({
+            "bash": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": true},
+            "read": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+            "write": mutation,
+            "edit": mutation,
+        }));
     }
 
     #[tokio::test]

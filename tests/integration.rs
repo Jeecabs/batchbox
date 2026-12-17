@@ -118,6 +118,9 @@ fn stdio_mcp_e2e_session_store_spill_and_cleanup() {
     let tools = list["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 1);
     assert_eq!(tools[0]["name"], "batchbox");
+    assert_eq!(tools[0]["annotations"], json!({
+        "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": true
+    }));
 
     // 3. Call batchbox to store state + run bash
     send(&json!({
