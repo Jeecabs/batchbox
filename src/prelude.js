@@ -75,8 +75,10 @@
 		// The first tool wins when two names normalize to the same identifier.
 		if (!(jsName in tools)) {
 			tools[jsName] = call;
-			allTools.push(Object.freeze({ name: jsName, description: tool.description }));
-			entries.push({ ...tool, jsName });
+			const summary = { name: jsName, description: tool.description };
+			if (tool.annotations) summary.annotations = Object.freeze(tool.annotations);
+			allTools.push(Object.freeze(summary));
+			entries.push({ ...tool, jsName, summary });
 		}
 		if (!(tool.name in tools)) tools[tool.name] = call;
 	}
@@ -120,7 +122,7 @@
 			.filter((match) => match.score > 0)
 			.sort((a, b) => b.score - a.score)
 			.slice(0, limit)
-			.map(({ tool }) => ({ name: tool.jsName, description: tool.description }));
+			.map(({ tool }) => ({ ...tool.summary }));
 	}
 
 	// ponytail: the input JSON Schema stands in for a TypeScript declaration; render TS if models trip on it.
@@ -128,7 +130,8 @@
 		if (typeof name !== "string") throw new TypeError("describeTool() expects a tool name");
 		const tool = entries.find((entry) => entry.name === name || entry.jsName === name);
 		if (!tool) return undefined;
-		return tool.description + "\n\nInput schema: " + stringify(tool.schema) + "\nResolves to: " + tool.returns;
+		const hints = tool.annotations ? "\nAnnotations: " + stringify(tool.annotations) : "";
+		return tool.description + hints + "\n\nInput schema: " + stringify(tool.schema) + "\nResolves to: " + tool.returns;
 	}
 
 	async function describeNamespace(name) {
@@ -136,7 +139,7 @@
 		if (!namespace) return undefined;
 		const members = entries
 			.filter((tool) => tool.namespace === name)
-			.map((tool) => ({ name: tool.jsName, description: tool.description }));
+			.map((tool) => ({ ...tool.summary }));
 		return { ...namespace, tools: members };
 	}
 
