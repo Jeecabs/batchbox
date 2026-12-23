@@ -5,6 +5,11 @@ All notable changes to `batchbox` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- A host can show what a script ran by sending `"batchbox/calls": true` in the request's `_meta`. The result then lists the script's first 200 calls: the tool, how it ended, how long it took, and its path or the start of its command. Hosts that don't ask still get counts and sizes only.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

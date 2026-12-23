@@ -54,12 +54,16 @@ pub struct Call {
     pub name: String,
     pub status: Status,
     pub path: Option<String>,
+    /// How a bash command starts. Only for a host that asks what ran, never for the agent or a log.
+    pub command: Option<String>,
+    /// `None` for a call that was still running when the script ended.
+    pub took: Option<Duration>,
 }
 
 #[cfg(test)]
 impl Call {
     pub fn new(name: &str, status: Status) -> Call {
-        Call { id: 0, name: name.into(), status, path: None }
+        Call { id: 0, name: name.into(), status, path: None, command: None, took: None }
     }
 }
 
@@ -103,8 +107,8 @@ impl Outcome {
 }
 
 enum Msg {
-    /// A tool call finished: result JSON, or the error message to reject with.
-    Settle(u32, Result<String, String>),
+    /// A tool call finished, how long it took, and its result JSON or the error message to reject with.
+    Settle(u32, Duration, Result<String, String>),
     Cancel,
 }
 
@@ -112,13 +116,14 @@ enum Msg {
 /// script sees an error instead of waiting forever on a promise nothing will settle.
 struct Settle {
     id: u32,
+    started: Instant,
     tx: Option<mpsc::Sender<Msg>>,
 }
 
 impl Settle {
     fn send(mut self, result: Result<String, String>) {
         if let Some(tx) = self.tx.take() {
-            let _ = tx.send(Msg::Settle(self.id, result));
+            let _ = tx.send(Msg::Settle(self.id, self.started.elapsed(), result));
         }
     }
 }
@@ -126,7 +131,7 @@ impl Settle {
 impl Drop for Settle {
     fn drop(&mut self) {
         if let Some(tx) = self.tx.take() {
-            let _ = tx.send(Msg::Settle(self.id, Err("Tool call failed: the tool crashed".into())));
+            let _ = tx.send(Msg::Settle(self.id, self.started.elapsed(), Err("Tool call failed: the tool crashed".into())));
         }
     }
 }
@@ -201,17 +206,16 @@ fn execute(script: &Script, stop: &Arc<AtomicBool>, tx: mpsc::Sender<Msg>, rx: m
                     "call" => {
                         let id: u32 = a.and_then(|a| a.parse().ok()).unwrap_or_default();
                         let name = b.unwrap_or_default();
-                        // Capture the actual serialised path even if the task never starts. Never log commands or contents.
+                        // Capture the actual serialised arguments even if the task never starts. Never log commands or contents.
                         let args = Registry::parse_args(&name, c.as_deref());
-                        let path = match (name.as_str(), &args) {
-                            ("read" | "write" | "edit", Ok(args)) => args.get("path").and_then(|v| v.as_str()).map(|path| {
-                                let end = path.floor_char_boundary(200);
-                                if end == path.len() { path.to_owned() } else { format!("{}…", &path[..end]) }
-                            }),
-                            _ => None,
-                        };
-                        state.calls.push(Call { id, name: name.clone(), status: Status::Running, path });
-                        let (registry, cwd, settle) = (registry.clone(), cwd.clone(), Settle { id, tx: Some(tx.clone()) });
+                        let start_of = |key: &str| args.as_ref().ok()?.get(key)?.as_str().map(|text| {
+                            let end = text.floor_char_boundary(200);
+                            if end == text.len() { text.to_owned() } else { format!("{}…", &text[..end]) }
+                        });
+                        let path = matches!(name.as_str(), "read" | "write" | "edit").then(|| start_of("path")).flatten();
+                        let command = (name == "bash").then(|| start_of("command")).flatten();
+                        state.calls.push(Call { id, name: name.clone(), status: Status::Running, path, command, took: None });
+                        let (registry, cwd, settle) = (registry.clone(), cwd.clone(), Settle { id, started: Instant::now(), tx: Some(tx.clone()) });
                         let read_bytes = state.read_bytes.clone();
                         state.tasks.push(handle.spawn(async move {
                             let result = match args {
@@ -294,8 +298,8 @@ fn execute(script: &Script, stop: &Arc<AtomicBool>, tx: mpsc::Sender<Msg>, rx: m
                 Some(wait) => rx.recv_timeout(wait).ok(),
                 None => rx.recv().ok(),
             };
-            if let Some(Msg::Settle(id, result)) = msg {
-                mark(&mut state.borrow_mut().calls, id, result.is_ok());
+            if let Some(Msg::Settle(id, took, result)) = msg {
+                mark(&mut state.borrow_mut().calls, id, took, result.is_ok());
                 let (ok, payload) = match result {
                     Ok(json) => (true, json),
                     Err(error) => (false, error),
@@ -309,8 +313,8 @@ fn execute(script: &Script, stop: &Arc<AtomicBool>, tx: mpsc::Sender<Msg>, rx: m
     let mut state = state.take();
     // A call that finished as the script ended was never settled, but it ran, so it is not cancelled.
     for msg in rx.try_iter() {
-        if let Msg::Settle(id, result) = msg {
-            mark(&mut state.calls, id, result.is_ok());
+        if let Msg::Settle(id, took, result) = msg {
+            mark(&mut state.calls, id, took, result.is_ok());
         }
     }
     // Calls still running when the script ends are cancelled.
@@ -336,9 +340,10 @@ fn text_bytes(value: &serde_json::Value) -> usize {
     }
 }
 
-fn mark(calls: &mut [Call], id: u32, ok: bool) {
+fn mark(calls: &mut [Call], id: u32, took: Duration, ok: bool) {
     if let Some(call) = calls.iter_mut().find(|call| call.id == id) {
         call.status = if ok { Status::Ok } else { Status::Error };
+        call.took = Some(took);
     }
 }
 

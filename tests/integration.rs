@@ -143,9 +143,10 @@ fn stdio_mcp_e2e_session_store_spill_and_cleanup() {
     assert_eq!(call1["result"]["isError"], Value::Bool(false), "{call1}");
     let text1 = call1["result"]["content"].as_array().unwrap().iter().filter_map(|c| c["text"].as_str()).collect::<String>();
     assert!(text1.contains("Script completed") && text1.contains("hello-mcp"), "{text1}");
-    assert_eq!(call1["result"]["_meta"]["batchbox/stats"], json!({ "calls": 1, "failed": 0, "readBytes": "hello-mcp\n".len() }));
+    // The list of calls holds a command, so a host that didn't ask for it only gets the counts.
+    assert_eq!(call1["result"]["_meta"], json!({ "batchbox/stats": { "calls": 1, "failed": 0, "readBytes": "hello-mcp\n".len() } }));
 
-    // 4. Second call verifies store() persistence across turns and triggers a spill file
+    // 4. Second call verifies store() persistence across turns and triggers a spill file, for a host that asks what ran
     send(&json!({
         "jsonrpc": "2.0",
         "id": 4,
@@ -153,14 +154,22 @@ fn stdio_mcp_e2e_session_store_spill_and_cleanup() {
         "params": {
             "name": "batchbox",
             "arguments": {
-                "code": "// @options: {\"max_output_tokens\": 10}\nawait tools.read({ path: 'no-such-file' }).catch(() => {}); const n = load('answer') + 1; return { n, rows: Array.from({ length: 30 }, (_, i) => ({ i, v: 'payload' })) };"
-            }
+                "code": "// @options: {\"max_output_tokens\": 10}\nawait tools.read({ path: 'no-such-file' }).catch(() => {}); tools.bash({ command: 'sleep 30' }); const n = load('answer') + 1; return { n, rows: Array.from({ length: 30 }, (_, i) => ({ i, v: 'payload' })) };"
+            },
+            "_meta": { "batchbox/calls": true }
         }
     }));
     let call2 = recv_id(4);
     assert_eq!(call2["result"]["isError"], Value::Bool(false), "{call2}");
     let stats2 = &call2["result"]["_meta"]["batchbox/stats"];
-    assert_eq!((&stats2["calls"], &stats2["failed"]), (&json!(1), &json!(1)), "{stats2}");
+    assert_eq!((&stats2["calls"], &stats2["failed"]), (&json!(2), &json!(1)), "{stats2}");
+    let mut calls2 = call2["result"]["_meta"]["batchbox/calls"].clone();
+    let took = calls2[0].as_object_mut().unwrap().remove("ms");
+    assert!(took.is_some_and(|ms| ms.is_u64()), "{calls2}");
+    assert_eq!(calls2, json!([
+        { "tool": "read", "status": "error", "target": "no-such-file" },
+        { "tool": "bash", "status": "cancelled", "target": "sleep 30" }
+    ]));
     let text2 = call2["result"]["content"].as_array().unwrap().iter().filter_map(|c| c["text"].as_str()).collect::<String>();
     assert!(text2.contains("Warning: truncated output"), "{text2}");
     let start = text2.find("[Full output: ").unwrap() + "[Full output: ".len();
