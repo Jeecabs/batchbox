@@ -120,6 +120,8 @@ Hosts see one MCP tool, `batchbox`. Its annotations warn that scripts can change
 
 When a script runs, its result carries `batchbox/stats` in `_meta` for the host to show: `{ calls, failed, readBytes }`. `readBytes` is the text the calls gave the script, not counting images. Don’t read it as context saved: without Batchbox, an agent would have filtered some of that text itself. These are counts and sizes only, never commands, paths or output, and Batchbox sends them nowhere else.
 
+A host that wants to show what ran can send `"batchbox/calls": true` in the request’s `_meta`. The result then also carries `batchbox/calls`, the script’s first 200 calls: `{ tool, status, target?, ms? }`. `status` is `ok`, `error` or `cancelled`, and `target` is the file’s path or the start of the command, up to 200 bytes. These can hold private details, so Batchbox lists them only for a host that asks, and never in the text the agent reads.
+
 **Sandbox & security:** fresh QuickJS VM per call (`256 MB` heap, `64 MiB` output cap, no Node APIs, direct disk, sockets, or timers). Approving `batchbox` approves everything its scripts call via `tools.*`; allow it only where you trust shell and file access. See [SECURITY.md](SECURITY.md).
 
 ## Development

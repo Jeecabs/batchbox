@@ -28,6 +28,8 @@ const DEFAULT_MAX_OUTPUT_TOKENS: usize = 10_000;
 const MAX_TIMEOUT_MS: u64 = 2_147_483_647;
 /// Total `store()` size in UTF-16 units of key and JSON, as MAX_TOTAL in prelude.js counts it.
 const STORE_LIMIT: usize = 1_048_576;
+/// Calls listed for a host that asks what a script ran. `batchbox/stats` still counts them all.
+const LISTED_CALLS: usize = 200;
 
 struct Server {
     /// The current tools. Each script takes a snapshot; connect tasks publish a new registry as each
@@ -185,6 +187,17 @@ fn summarize_calls(calls: &[sandbox::Call]) -> String {
     format!("Tool calls made before the failure (they are not undone): {}{cancelled}", list.join(", "))
 }
 
+fn list_call(call: &sandbox::Call) -> Value {
+    let mut entry = json!({ "tool": call.name, "status": call.status.to_string() });
+    if let Some(target) = call.path.as_ref().or(call.command.as_ref()) {
+        entry["target"] = json!(target);
+    }
+    if let Some(took) = call.took {
+        entry["ms"] = json!(took.as_millis() as u64);
+    }
+    entry
+}
+
 /// Pretty-print single-line JSON objects/arrays when spilling to disk so line-based offset/limit
 /// reading can paginate them instead of seeing a single giant line.
 fn format_for_spill(combined: &str) -> String {
@@ -256,6 +269,7 @@ impl Server {
             () = context.ct.cancelled() => self.registry.borrow().clone(),
         };
         let cwd = self.resolve_workspace(&context).await;
+        let wants_calls = context.meta.get("batchbox/calls").and_then(Value::as_bool) == Some(true);
         let snapshot = self.store.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let outcome = match options.timeout.filter(|timeout| started.elapsed() >= *timeout) {
             // The wait used the whole budget, so the script would only start past its deadline.
@@ -298,7 +312,8 @@ impl Server {
             .collect();
         let mut reply = if ok { CallToolResult::success(content) } else { CallToolResult::error(content) };
         // For the host to show, since only batchbox knows these. Counts and sizes, never commands, paths or output.
-        reply.meta.get_or_insert_default().insert(
+        let meta = reply.meta.get_or_insert_default();
+        meta.insert(
             "batchbox/stats".into(),
             json!({
                 "calls": outcome.calls.len(),
@@ -306,6 +321,10 @@ impl Server {
                 "readBytes": outcome.read_bytes,
             }),
         );
+        // This one does hold paths and commands, so only a host that asked gets it.
+        if wants_calls {
+            meta.insert("batchbox/calls".into(), outcome.calls.iter().take(LISTED_CALLS).map(list_call).collect());
+        }
         reply
     }
 
