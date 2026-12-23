@@ -1,5 +1,5 @@
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
@@ -121,6 +121,11 @@ fn stdio_mcp_e2e_session_store_spill_and_cleanup() {
     assert_eq!(tools[0]["annotations"], json!({
         "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": true
     }));
+    // Without this, Claude Code hides the tool until the model searches for it.
+    assert_eq!(tools[0]["_meta"], json!({ "anthropic/alwaysLoad": true }));
+    // Claude Code cuts a description off at 4,096 characters, and the list of MCP servers needs room too.
+    let length = tools[0]["description"].as_str().unwrap().chars().count();
+    assert!(length < 3_500, "the description is {length} characters");
 
     // 3. Call batchbox to store state + run bash
     send(&json!({
@@ -167,6 +172,72 @@ fn stdio_mcp_e2e_session_store_spill_and_cleanup() {
     assert!(status.success(), "expected clean exit on EOF, got {status}");
     let spill_dir = std::env::temp_dir().join(format!("batchbox-{pid}"));
     assert!(!spill_dir.exists(), "expected spill dir {} to be removed on exit", spill_dir.display());
+}
+
+/// Runs a script for a host on protocol 2026-07-28, which sends its details with each request instead of `initialize`.
+/// Returns the output, and how many times the host was asked for its workspace.
+fn run_as(host: &str, started_in: &Path, workspace: &Path, code: &str) -> (String, usize) {
+    let mut child = Command::new(bin())
+        .current_dir(started_in)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let call = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "batchbox",
+            "arguments": { "code": code },
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientInfo": { "name": host, "version": "1.0.0" },
+                "io.modelcontextprotocol/clientCapabilities": { "roots": { "listChanged": true } }
+            }
+        }
+    });
+    writeln!(stdin, "{call}").unwrap();
+
+    let (mut output, mut asked) = (String::new(), 0);
+    for line in BufReader::new(child.stdout.take().unwrap()).lines() {
+        let msg: Value = serde_json::from_str(&line.unwrap()).unwrap();
+        if msg["method"] == "roots/list" {
+            asked += 1;
+            let root = json!({ "uri": format!("file://{}", workspace.display()) });
+            writeln!(stdin, "{}", json!({ "jsonrpc": "2.0", "id": msg["id"], "result": { "roots": [root] } })).unwrap();
+        } else if msg["id"] == 1 {
+            output = msg["result"]["content"].to_string();
+            break;
+        }
+    }
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+    (output, asked)
+}
+
+#[test]
+fn scripts_run_in_the_project_folder_on_2026_07_28_hosts() {
+    let dir = std::env::temp_dir().join(format!("batchbox-workspace-{}", std::process::id()));
+    let (project, plugin) = (dir.join("project"), dir.join("plugin"));
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&plugin).unwrap();
+    std::fs::write(project.join("marker.txt"), "read from the project").unwrap();
+    let code = "return await tools.read({ path: 'marker.txt' });";
+
+    // Antigravity starts servers in the plugin folder and answers `roots/list`.
+    let (output, asked) = run_as("antigravity", &plugin, &project, code);
+    assert!(output.contains("read from the project"), "{output}");
+    assert_eq!(asked, 1);
+
+    // Claude Code starts them in the project folder. It says it has roots too, but never answers `roots/list`.
+    let (output, asked) = run_as("claude-code", &project, &project, code);
+    assert!(output.contains("read from the project"), "{output}");
+    assert_eq!(asked, 0);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[cfg(unix)]

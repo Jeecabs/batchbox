@@ -68,6 +68,8 @@ To connect other MCP servers, add their `mcpServers` entries to `servers.json`. 
 
 Both support `${VAR}` and `${VAR:-default}` expansion. Use `disabled` to skip a server or `enabledTools` and `disabledTools` to filter its tools.
 
+Claude Code normally hides MCP tools until the model searches for them. Batchbox asks to stay in view, which uses about 1,300 tokens of context per session.
+
 For Antigravity, see the bundled plugin in [antigravity-plugin/](antigravity-plugin/README.md).
 
 ## Example
