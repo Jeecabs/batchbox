@@ -262,7 +262,7 @@ impl Server {
             Some(timeout) => {
                 let servers = registry.awaited_servers().join(", ");
                 let error = format!("Script timed out: the {} ms timeout ran out while MCP servers were connecting ({servers})", timeout.as_millis());
-                sandbox::Outcome { items: vec![], result: Err(error), calls: vec![] }
+                sandbox::Outcome { items: vec![], result: Err(error), calls: vec![], read_bytes: 0 }
             }
             None => {
                 let script = Script { code: code.to_owned(), started, timeout: options.timeout, registry, cwd, store: snapshot.clone() };
@@ -296,7 +296,17 @@ impl Server {
                 Item::Image { data, mime } => ContentBlock::image(data, mime),
             }))
             .collect();
-        if ok { CallToolResult::success(content) } else { CallToolResult::error(content) }
+        let mut reply = if ok { CallToolResult::success(content) } else { CallToolResult::error(content) };
+        // For the host to show, since only batchbox knows these. Counts and sizes, never commands, paths or output.
+        reply.meta.get_or_insert_default().insert(
+            "batchbox/stats".into(),
+            json!({
+                "calls": outcome.calls.len(),
+                "failed": outcome.calls.iter().filter(|call| call.status == sandbox::Status::Error).count(),
+                "readBytes": outcome.read_bytes,
+            }),
+        );
+        reply
     }
 
     /// Keep a successful script's `store()` writes, and resolve to its return value. Scripts run on a
@@ -373,7 +383,10 @@ impl Server {
         if let Some(cached) = self.workspace.lock().unwrap_or_else(PoisonError::into_inner).clone() {
             return cached;
         }
-        if context.client_capabilities().is_none_or(|c| c.roots.is_none()) {
+        // Claude Code says it has roots but never answers `roots/list` on protocol 2026-07-28, so each script lost the
+        // 2 seconds below. It starts servers in the project folder, so the process cwd is already right.
+        let unanswered = since_2026_07_28(context) && context.client_info().is_some_and(|client| client.name == "claude-code");
+        if unanswered || context.client_capabilities().is_none_or(|c| c.roots.is_none()) {
             *self.workspace.lock().unwrap_or_else(PoisonError::into_inner) = Some(None);
             return None;
         }
@@ -408,6 +421,11 @@ impl Server {
     }
 }
 
+/// Versions are dates, so string order is release order.
+fn since_2026_07_28(context: &RequestContext<RoleServer>) -> bool {
+    context.protocol_version().is_some_and(|v| v.to_string().as_str() >= "2026-07-28")
+}
+
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
@@ -423,12 +441,12 @@ impl ServerHandler for Server {
         let schema = json!({"type": "object", "required": ["code"], "properties": {"code": {"type": "string",
             "description": "Raw JavaScript source. Top-level await and return work. May start with a `// @options: {\"max_output_tokens\": 1000}` line."}}});
         let Value::Object(schema) = schema else { unreachable!() };
-        let tool = Tool::new("batchbox", self.description(), schema).with_annotations(tools::script_annotations());
+        // Claude Code hides MCP tools behind a search unless the tool asks to stay in the prompt.
+        let Value::Object(meta) = json!({"anthropic/alwaysLoad": true}) else { unreachable!() };
+        let tool = Tool::new("batchbox", self.description(), schema).with_annotations(tools::script_annotations()).with_meta(rmcp::model::MetaObject(meta));
         let tools = ListToolsResult::with_all_items(vec![tool]);
         // Protocol 2026-07-28 requires cache hints on list results; earlier versions must omit them.
-        // Versions are dates, so string order is release order.
-        let needs_hints = context.protocol_version().is_some_and(|v| v.to_string().as_str() >= "2026-07-28");
-        Ok(if needs_hints { tools.with_ttl_ms(0).with_cache_scope(CacheScope::Public) } else { tools })
+        Ok(if since_2026_07_28(&context) { tools.with_ttl_ms(0).with_cache_scope(CacheScope::Public) } else { tools })
     }
 
     async fn on_roots_list_changed(&self, _: NotificationContext<RoleServer>) {

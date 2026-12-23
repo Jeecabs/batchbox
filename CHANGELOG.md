@@ -5,6 +5,18 @@ All notable changes to `batchbox` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-23
+
+### Added
+- Each script's result says how many calls it made, how many failed and how much text they gave the script. Hosts can read this from `batchbox/stats` in the result's `_meta`. It holds counts and sizes only, never commands, paths or output.
+
+## [0.2.2] - 2026-12-23
+
+### Fixed
+- Scripts start straight away in Claude Code. Each one used to wait 2 seconds, because Claude Code says it has workspace roots but never answers when asked for them.
+- Claude Code keeps `batchbox` in view instead of hiding it until the model searches for it. This uses about 1,300 tokens of context per session.
+- The tool description is about 2,700 characters instead of 4,800. Claude Code cuts descriptions at 4,096, so it never saw `tools.write`, `tools.edit` or the list of MCP servers.
+
 ## [0.2.1] - 2026-12-17
 
 ### Fixed
