@@ -262,7 +262,7 @@ impl Server {
             Some(timeout) => {
                 let servers = registry.awaited_servers().join(", ");
                 let error = format!("Script timed out: the {} ms timeout ran out while MCP servers were connecting ({servers})", timeout.as_millis());
-                sandbox::Outcome { items: vec![], result: Err(error), calls: vec![] }
+                sandbox::Outcome { items: vec![], result: Err(error), calls: vec![], read_bytes: 0 }
             }
             None => {
                 let script = Script { code: code.to_owned(), started, timeout: options.timeout, registry, cwd, store: snapshot.clone() };
@@ -296,7 +296,17 @@ impl Server {
                 Item::Image { data, mime } => ContentBlock::image(data, mime),
             }))
             .collect();
-        if ok { CallToolResult::success(content) } else { CallToolResult::error(content) }
+        let mut reply = if ok { CallToolResult::success(content) } else { CallToolResult::error(content) };
+        // For the host to show, since only batchbox knows these. Counts and sizes, never commands, paths or output.
+        reply.meta.get_or_insert_default().insert(
+            "batchbox/stats".into(),
+            json!({
+                "calls": outcome.calls.len(),
+                "failed": outcome.calls.iter().filter(|call| call.status == sandbox::Status::Error).count(),
+                "readBytes": outcome.read_bytes,
+            }),
+        );
+        reply
     }
 
     /// Keep a successful script's `store()` writes, and resolve to its return value. Scripts run on a

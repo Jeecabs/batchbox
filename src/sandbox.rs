@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -92,11 +92,13 @@ pub struct Outcome {
     /// `Err` holds the error text shown after "Script error:".
     pub result: Result<Finished, String>,
     pub calls: Vec<Call>,
+    /// Bytes of text the calls gave the script.
+    pub read_bytes: usize,
 }
 
 impl Outcome {
     fn failed(message: String) -> Outcome {
-        Outcome { items: vec![], result: Err(format!("Script sandbox failed: {message}")), calls: vec![] }
+        Outcome { items: vec![], result: Err(format!("Script sandbox failed: {message}")), calls: vec![], read_bytes: 0 }
     }
 }
 
@@ -136,6 +138,8 @@ struct State {
     tasks: Vec<JoinHandle<()>>,
     done: Option<Result<Finished, String>>,
     output_bytes: usize,
+    /// Shared with the calls' tasks, which add to it as they finish.
+    read_bytes: Arc<AtomicUsize>,
 }
 
 /// Run `script` to completion. When `cancelled` resolves, the script is interrupted and its
@@ -208,11 +212,13 @@ fn execute(script: &Script, stop: &Arc<AtomicBool>, tx: mpsc::Sender<Msg>, rx: m
                         };
                         state.calls.push(Call { id, name: name.clone(), status: Status::Running, path });
                         let (registry, cwd, settle) = (registry.clone(), cwd.clone(), Settle { id, tx: Some(tx.clone()) });
+                        let read_bytes = state.read_bytes.clone();
                         state.tasks.push(handle.spawn(async move {
                             let result = match args {
                                 Ok(args) => registry.call(&name, args, cwd.as_deref().map(PathBuf::as_path)).await,
                                 Err(error) => Err(error),
                             };
+                            read_bytes.fetch_add(result.as_ref().map_or_else(String::len, text_bytes), Ordering::Relaxed);
                             settle.send(result.map(|value| value.to_string()));
                         }));
                     }
@@ -314,7 +320,20 @@ fn execute(script: &Script, stop: &Arc<AtomicBool>, tx: mpsc::Sender<Msg>, rx: m
             call.status = Status::Cancelled;
         }
     }
-    Outcome { items: state.items, result, calls: state.calls }
+    Outcome { items: state.items, result, calls: state.calls, read_bytes: state.read_bytes.load(Ordering::Relaxed) }
+}
+
+/// The text in a tool result, as an agent calling the tool itself would have received it. An MCP result can repeat its
+/// `content` in `structuredContent`, so only `content` counts. Images are not text.
+fn text_bytes(value: &serde_json::Value) -> usize {
+    use serde_json::Value::{Array, Object, String as Text};
+    match value {
+        Text(text) => text.len(),
+        Array(items) => items.iter().map(text_bytes).sum(),
+        // `output` is what bash returns, `resource` a file embedded in an MCP result.
+        Object(fields) => ["content", "text", "output", "resource"].iter().find_map(|key| fields.get(*key)).map_or(0, text_bytes),
+        _ => 0,
+    }
 }
 
 fn mark(calls: &mut [Call], id: u32, ok: bool) {
@@ -392,4 +411,22 @@ fn error_text(json: &str) -> String {
         (Some(name), Some(message)) => format!("{name}: {message}"),
         (name, message) => format!("{}: {}", name.as_deref().unwrap_or("Error"), message.unwrap_or_default()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_results_count_their_text_once_and_skip_images() {
+        let result = json!({
+            "content": [
+                { "type": "text", "text": "héllo" },
+                { "type": "image", "data": "aGVsbG8=", "mimeType": "image/png" },
+                { "type": "resource", "resource": { "uri": "file:///notes.txt", "text": "notes" } }
+            ],
+            "structuredContent": { "text": "héllo" }
+        });
+        assert_eq!(text_bytes(&result), "héllo".len() + "notes".len());
+    }
 }
