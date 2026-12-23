@@ -5,6 +5,11 @@ All notable changes to `batchbox` will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-23
+
+### Added
+- Each script's result says how many calls it made, how many failed and how much text they gave the script. Hosts can read this from `batchbox/stats` in the result's `_meta`. It holds counts and sizes only, never commands, paths or output.
+
 ## [0.2.2] - 2026-12-23
 
 ### Fixed
